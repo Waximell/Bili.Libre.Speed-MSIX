@@ -113,6 +113,19 @@ jobs:
           Rename-Item $msix.FullName "PiliBro_windows_$($env:msix_version)_x64.msix"
           Get-ChildItem out | Select-Object Name, Length | Format-Table -AutoSize
 
+      - name: 补齐图标组与 resources.pri
+        shell: pwsh
+        env:
+          MSIX_PFX_BASE64: ${{ secrets.MSIX_PFX_BASE64 }}
+          MSIX_PFX_PASSWORD: ${{ secrets.MSIX_PFX_PASSWORD }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $pfx = Join-Path $env:RUNNER_TEMP 'msix-signing.pfx'
+          [System.IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:MSIX_PFX_BASE64))
+          $msix = (Get-ChildItem "out/PiliBro_windows_$($env:msix_version)_x64.msix").FullName
+          windows/packaging/msix/complete-msix.ps1 -MsixPath $msix -PfxPath $pfx -Arch x64
+          Remove-Item $pfx -Force
+
       - name: 校验 MSIX
         shell: pwsh
         env:
@@ -153,9 +166,9 @@ jobs:
           $assets = @(Get-ChildItem (Join-Path $dir 'Assets') -File -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Name)
           Write-Output '包内图标：'
           $assets | ForEach-Object { Write-Output "  $_" }
-          if (-not (Test-Path (Join-Path $dir 'resources.pri'))) { Write-Warning '包内没有 resources.pri，任务栏/开始菜单图标可能不生效' }
+          if (-not (Test-Path (Join-Path $dir 'resources.pri'))) { throw '包内没有 resources.pri，任务栏/开始菜单图标不会生效' }
           foreach ($n in 'Square44x44Logo.targetsize-32.png', 'Square44x44Logo.targetsize-32_altform-unplated.png') {
-            if ($assets -notcontains $n) { Write-Warning "包内缺少图标 $n" }
+            if ($assets -notcontains $n) { throw "包内缺少图标 $n" }
           }
 
           $app = @($m.Package.Applications.Application)[0]
@@ -301,6 +314,19 @@ jobs:
           Rename-Item $msix.FullName "PiliBro_windows_$($env:msix_version)_arm64.msix"
           Get-ChildItem out | Select-Object Name, Length | Format-Table -AutoSize
 
+      - name: 补齐图标组与 resources.pri
+        shell: pwsh
+        env:
+          MSIX_PFX_BASE64: ${{ secrets.MSIX_PFX_BASE64 }}
+          MSIX_PFX_PASSWORD: ${{ secrets.MSIX_PFX_PASSWORD }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $pfx = Join-Path $env:RUNNER_TEMP 'msix-signing.pfx'
+          [System.IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:MSIX_PFX_BASE64))
+          $msix = (Get-ChildItem "out/PiliBro_windows_$($env:msix_version)_arm64.msix").FullName
+          windows/packaging/msix/complete-msix.ps1 -MsixPath $msix -PfxPath $pfx -Arch arm64
+          Remove-Item $pfx -Force
+
       - name: 校验 MSIX
         shell: pwsh
         env:
@@ -341,9 +367,9 @@ jobs:
           $assets = @(Get-ChildItem (Join-Path $dir 'Assets') -File -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Name)
           Write-Output '包内图标：'
           $assets | ForEach-Object { Write-Output "  $_" }
-          if (-not (Test-Path (Join-Path $dir 'resources.pri'))) { Write-Warning '包内没有 resources.pri，任务栏/开始菜单图标可能不生效' }
+          if (-not (Test-Path (Join-Path $dir 'resources.pri'))) { throw '包内没有 resources.pri，任务栏/开始菜单图标不会生效' }
           foreach ($n in 'Square44x44Logo.targetsize-32.png', 'Square44x44Logo.targetsize-32_altform-unplated.png') {
-            if ($assets -notcontains $n) { Write-Warning "包内缺少图标 $n" }
+            if ($assets -notcontains $n) { throw "包内缺少图标 $n" }
           }
 
           $app = @($m.Package.Applications.Application)[0]
