@@ -592,17 +592,17 @@ jobs:
           set -euo pipefail
           [ -n "$FULL" ] || FULL="$TAG"
           cat > notes.md <<'EOF'
-          此分发随上游 Canary 编译，为 @VERSION@  
-          本仓库未对项目源码做调整，仅添加并运行了便携包与 MSIX 的 workflow  
-          经初步测试与上游行为未发现偏离  
-          msix 签名为我自行生成的密钥，不保证私钥安全，非常不建议信任，喜欢PiliBro请使用上游发行版  
+          此分发随上游 Canary 编译，为 @VERSION@
+
+          本仓库未对项目源码做调整，仅添加并运行了便携包与 MSIX 的 workflow
+
+          经初步测试与上游行为未发现偏离
+
+          msix 签名为我自行生成的密钥，不保证私钥安全，非常不建议信任，喜欢PiliBro请使用上游发行版
+
           如果一定要使用本项目产物请务必使用便携 zip。
           EOF
           sed -i "s/@VERSION@/$FULL/g" notes.md
           shopt -s nullglob
           files=(dist/*.msixbundle dist/*.msix dist/*.zip)
-          if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
-            echo "已存在 $TAG，先删掉旧 release 与 tag，避免资产堆积"
-            gh release delete "$TAG" --repo "$REPO" --yes --cleanup-tag
-          fi
           gh release create "$TAG" "${files[@]}" --repo "$REPO" --target "$SHA" --title "PiliBro $TAG" --notes-file notes.md
