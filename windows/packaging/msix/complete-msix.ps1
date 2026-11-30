@@ -9,7 +9,7 @@ param(
     [Parameter(Mandatory = $true)][string]$PfxPath,
     [Parameter(Mandatory = $true)][ValidateSet('x64', 'arm64')][string]$Arch,
     [Parameter(Mandatory = $true)][string]$Version,
-    [string]$LogoPath = 'assets/images/logo/logo_2.png'
+    [string]$LogoPath = 'windows/packaging/msix/app_icon.png'
 )
 
 $ErrorActionPreference = 'Stop'

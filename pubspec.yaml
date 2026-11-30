@@ -311,10 +311,10 @@ flutter:
         - asset: assets/fonts/custom_icon.ttf
 
 msix_config:
-  display_name: PiliBro B站 哥哥科技
+  display_name: PiliBro
   publisher_display_name: 哥哥科技
   identity_name: BroTech.PiliBro
-  logo_path: assets/images/logo/logo_2.png
+  logo_path: windows/packaging/msix/app_icon.png
   trim_logo: false
   capabilities: internetClient
   languages: zh-cn

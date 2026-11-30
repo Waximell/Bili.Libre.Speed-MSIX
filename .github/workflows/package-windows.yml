@@ -1,16 +1,24 @@
 name: Windows 打包（MSIX + 便携 zip）
 
-# 只做编译与打包，不创建 Release。
-# 上游的 release.yml 与 prepare-release.yml 已挪到 .github/workflows-disabled/，
-# 需要发布时再单独写一步。
+# 编译 + 打包 x64 / arm64，各出 MSIX 与便携 zip。
+# 勾选 release 时额外创建一个 GitHub Release，附上全部产物；两个 MSIX 还会合成一个 msixbundle。
+# 上游的 release.yml 与 prepare-release.yml 已挪到 .github/workflows-disabled/。
 
 on:
   workflow_dispatch:
     inputs:
+      version:
+        description: '版本号前 3 段（如 2.9.3；留空则取上游最新 Release，再不行用 pubspec）'
+        type: string
+        default: ''
       build_number:
         description: '版本号第 4 段（留空 = git 提交数）'
         type: string
         default: ''
+      release:
+        description: '同时创建 GitHub Release'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -24,6 +32,10 @@ jobs:
     name: x64（便携 zip + MSIX）
     runs-on: windows-latest
     timeout-minutes: 120
+    outputs:
+      version_name: ${{ steps.ver.outputs.version_name }}
+      full_version: ${{ steps.msixver.outputs.full_version }}
+      msix_version: ${{ steps.msixver.outputs.msix_version }}
     steps:
       - name: 签出仓库
         uses: actions/checkout@v7
@@ -52,6 +64,53 @@ jobs:
           flutter-version-file: pubspec.yaml
           cache: true
 
+      - name: 解析版本号
+        id: ver
+        shell: pwsh
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+
+          # 三层：手动输入 → 上游最新 Release 的 tag → pubspec.yaml
+          $versionName = ''
+          $source = ''
+          $manual = "$env:INPUT_VERSION".Trim()
+          if ($manual) {
+            if ($manual -notmatch '^v?\d+\.\d+\.\d+$') { throw "输入的版本号不是 x.y.z 形式：$manual" }
+            $versionName = $manual.TrimStart('v')
+            $source = '手动输入'
+          }
+
+          if (-not $versionName) {
+            $upstream = 'ucxn/Bili.Libre.Speed'
+            try {
+              $headers = @{ 'User-Agent' = 'PiliBro-packaging'; 'Accept' = 'application/vnd.github+json' }
+              if ($env:GITHUB_TOKEN) { $headers['Authorization'] = "Bearer $env:GITHUB_TOKEN" }
+              $latest = Invoke-RestMethod -Uri "https://api.github.com/repos/$upstream/releases/latest" -Headers $headers -TimeoutSec 20
+              if ("$($latest.tag_name)" -match '(\d+\.\d+\.\d+)') {
+                $versionName = $matches[1]
+                $source = "上游 $upstream 最新 Release（$($latest.tag_name)）"
+              }
+            }
+            catch {
+              Write-Warning "取上游最新 Release 失败：$($_.Exception.Message)"
+            }
+          }
+
+          if (-not $versionName) {
+            $versionLine = Get-Content pubspec.yaml -Encoding UTF8 | Where-Object { $_ -match '^\s*version:' } | Select-Object -First 1
+            if ($versionLine -match '(\d+\.\d+\.\d+)') {
+              $versionName = $matches[1]
+              $source = 'pubspec.yaml'
+            }
+          }
+          if (-not $versionName) { throw '三层都没取到版本号' }
+
+          Write-Output "版本号：$versionName（来源：$source）"
+          Add-Content -Path $env:GITHUB_ENV -Value "RELEASE_TAG_OVERRIDE=$versionName"
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "version_name=$versionName"
+
       - name: 定版本号
         shell: pwsh
         env:
@@ -59,6 +118,7 @@ jobs:
         run: lib/scripts/build.ps1
 
       - name: 计算 MSIX 版本号
+        id: msixver
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -70,6 +130,8 @@ jobs:
           }
           Write-Output "MSIX 版本：$msixVersion"
           Add-Content -Path $env:GITHUB_ENV -Value "msix_version=$msixVersion"
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "full_version=$env:version"
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "msix_version=$msixVersion"
 
       - name: 打补丁
         shell: pwsh
@@ -186,15 +248,22 @@ jobs:
           Compress-Archive -Path "$src\*" -DestinationPath $zip -CompressionLevel Optimal
           Get-Item $zip | Select-Object Name, Length | Format-Table -AutoSize
 
+      - name: 整理产物
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Copy-Item 'out/PiliBro_windows_*.msix' dist/
+          Copy-Item 'PiliBro_windows_*_portable.zip' dist/
+          Copy-Item 'out/msix-manifest-*.xml' dist/
+          Get-ChildItem dist | Select-Object Name, Length | Format-Table -AutoSize
+
       - name: 上传产物
         if: always()
         uses: actions/upload-artifact@v7
         with:
           name: PiliBro-windows-x64
-          path: |
-            out/PiliBro_windows_*_x64.msix
-            PiliBro_windows_*_x64_portable.zip
-            out/*.xml
+          path: dist/*
           if-no-files-found: error
           retention-days: 7
 
@@ -238,6 +307,53 @@ jobs:
           Write-Output $v
           if ($v -notmatch 'windows_arm64') { throw "Dart 不是 arm64 宿主：$v" }
 
+      - name: 解析版本号
+        id: ver
+        shell: pwsh
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+
+          # 三层：手动输入 → 上游最新 Release 的 tag → pubspec.yaml
+          $versionName = ''
+          $source = ''
+          $manual = "$env:INPUT_VERSION".Trim()
+          if ($manual) {
+            if ($manual -notmatch '^v?\d+\.\d+\.\d+$') { throw "输入的版本号不是 x.y.z 形式：$manual" }
+            $versionName = $manual.TrimStart('v')
+            $source = '手动输入'
+          }
+
+          if (-not $versionName) {
+            $upstream = 'ucxn/Bili.Libre.Speed'
+            try {
+              $headers = @{ 'User-Agent' = 'PiliBro-packaging'; 'Accept' = 'application/vnd.github+json' }
+              if ($env:GITHUB_TOKEN) { $headers['Authorization'] = "Bearer $env:GITHUB_TOKEN" }
+              $latest = Invoke-RestMethod -Uri "https://api.github.com/repos/$upstream/releases/latest" -Headers $headers -TimeoutSec 20
+              if ("$($latest.tag_name)" -match '(\d+\.\d+\.\d+)') {
+                $versionName = $matches[1]
+                $source = "上游 $upstream 最新 Release（$($latest.tag_name)）"
+              }
+            }
+            catch {
+              Write-Warning "取上游最新 Release 失败：$($_.Exception.Message)"
+            }
+          }
+
+          if (-not $versionName) {
+            $versionLine = Get-Content pubspec.yaml -Encoding UTF8 | Where-Object { $_ -match '^\s*version:' } | Select-Object -First 1
+            if ($versionLine -match '(\d+\.\d+\.\d+)') {
+              $versionName = $matches[1]
+              $source = 'pubspec.yaml'
+            }
+          }
+          if (-not $versionName) { throw '三层都没取到版本号' }
+
+          Write-Output "版本号：$versionName（来源：$source）"
+          Add-Content -Path $env:GITHUB_ENV -Value "RELEASE_TAG_OVERRIDE=$versionName"
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "version_name=$versionName"
+
       - name: 定版本号
         shell: pwsh
         env:
@@ -245,6 +361,7 @@ jobs:
         run: lib/scripts/build.ps1
 
       - name: 计算 MSIX 版本号
+        id: msixver
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -256,6 +373,8 @@ jobs:
           }
           Write-Output "MSIX 版本：$msixVersion"
           Add-Content -Path $env:GITHUB_ENV -Value "msix_version=$msixVersion"
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "full_version=$env:version"
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "msix_version=$msixVersion"
 
       - name: 打补丁
         shell: pwsh
@@ -386,14 +505,96 @@ jobs:
           Compress-Archive -Path "$src\*" -DestinationPath $zip -CompressionLevel Optimal
           Get-Item $zip | Select-Object Name, Length | Format-Table -AutoSize
 
+      - name: 整理产物
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Copy-Item 'out/PiliBro_windows_*.msix' dist/
+          Copy-Item 'PiliBro_windows_*_portable.zip' dist/
+          Copy-Item 'out/msix-manifest-*.xml' dist/
+          Get-ChildItem dist | Select-Object Name, Length | Format-Table -AutoSize
+
       - name: 上传产物
         if: always()
         uses: actions/upload-artifact@v7
         with:
           name: PiliBro-windows-arm64
-          path: |
-            out/PiliBro_windows_*_arm64.msix
-            PiliBro_windows_*_arm64_portable.zip
-            out/*.xml
+          path: dist/*
           if-no-files-found: error
           retention-days: 7
+
+  bundle:
+    name: 合并 MSIX Bundle
+    needs: [x64, arm64]
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - name: 签出仓库
+        uses: actions/checkout@v7
+
+      - name: 下载两个 MSIX
+        uses: actions/download-artifact@v8
+        with:
+          path: pkgs
+
+      - name: 打包并签名 bundle
+        shell: pwsh
+        env:
+          MSIX_PFX_BASE64: ${{ secrets.MSIX_PFX_BASE64 }}
+          MSIX_PFX_PASSWORD: ${{ secrets.MSIX_PFX_PASSWORD }}
+          VERSION: ${{ needs.x64.outputs.msix_version }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not $env:MSIX_PFX_BASE64) { throw '缺少 secret MSIX_PFX_BASE64' }
+          if (-not $env:VERSION) { throw 'x64 没有导出 msix_version' }
+          $pfx = Join-Path $env:RUNNER_TEMP 'sign.pfx'
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:MSIX_PFX_BASE64))
+          New-Item -ItemType Directory -Force -Path out | Out-Null
+          ./windows/packaging/msix/make-bundle.ps1 `
+            -SrcDir pkgs `
+            -OutPath "out/PiliBro_windows_$($env:VERSION).msixbundle" `
+            -Version $env:VERSION `
+            -PfxPath $pfx
+
+      - name: 上传 bundle
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: PiliBro-windows-bundle
+          path: out/*.msixbundle
+          if-no-files-found: error
+          retention-days: 7
+
+  release:
+    name: 发布 Release
+    needs: [x64, arm64, bundle]
+    if: ${{ inputs.release }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: 下载全部产物
+        uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: 创建 Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.x64.outputs.version_name }}
+          FULL: ${{ needs.x64.outputs.full_version }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          [ -n "$FULL" ] || FULL="$TAG"
+          cat > notes.md <<'EOF'
+          此分发随上游 Canary 编译，为 @VERSION@；本仓库未对项目源码做调整，仅添加并运行便携包与 MSIX 的 workflow。经初步测试与上游行为未发现偏离。msix 签名为我自行生成的密钥，不保证私钥安全，非常不建议信任，如果有意使用本项目产物请务必使用便携 zip。
+          EOF
+          sed -i "s/@VERSION@/$FULL/g" notes.md
+          shopt -s nullglob
+          files=(dist/*.msixbundle dist/*.msix dist/*.zip)
+          gh release create "$TAG" "${files[@]}" --repo "$REPO" --target "$SHA" --title "PiliBro $TAG" --notes-file notes.md
