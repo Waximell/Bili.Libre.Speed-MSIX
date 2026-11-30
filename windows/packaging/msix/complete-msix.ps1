@@ -8,10 +8,15 @@ param(
     [Parameter(Mandatory = $true)][string]$MsixPath,
     [Parameter(Mandatory = $true)][string]$PfxPath,
     [Parameter(Mandatory = $true)][ValidateSet('x64', 'arm64')][string]$Arch,
+    [Parameter(Mandatory = $true)][string]$Version,
     [string]$LogoPath = 'assets/images/logo/logo_2.png'
 )
 
 $ErrorActionPreference = 'Stop'
+
+if ($Version -notmatch '^\d+\.\d+\.\d+\.\d+$') {
+    throw "MSIX 版本必须是四段数字，收到：$Version"
+}
 
 function Find-SdkTool([string]$Name) {
     $onPath = Get-Command $Name -ErrorAction SilentlyContinue
@@ -45,6 +50,23 @@ try {
     New-Item -ItemType Directory -Path $pkg -Force | Out-Null
     & $makeappx unpack /p $MsixPath /d $pkg /o | Out-Null
     if ($LASTEXITCODE -ne 0) { throw "makeappx unpack 失败（$LASTEXITCODE），包：$MsixPath" }
+
+    # msix:create 读 pubspec 的 version 时会把 +提交数 当成 semver 的 build metadata 丢掉，
+    # 写进清单的会是 x.y.z.0，所以要在这里把四段版本号补回去。
+    $manifestPath = Join-Path $pkg 'AppxManifest.xml'
+    [xml]$manifest = Get-Content -LiteralPath $manifestPath -Raw -Encoding UTF8
+    $before = $manifest.Package.Identity.Version
+    $manifest.Package.Identity.Version = $Version
+    $settings = New-Object System.Xml.XmlWriterSettings
+    $settings.Encoding = New-Object System.Text.UTF8Encoding($false)
+    $settings.Indent = $true
+    $writer = [System.Xml.XmlWriter]::Create($manifestPath, $settings)
+    try {
+        $manifest.Save($writer)
+    } finally {
+        $writer.Dispose()
+    }
+    Write-Output "清单版本：$before -> $Version"
 
     $assets = Join-Path $pkg 'Assets'
     New-Item -ItemType Directory -Path $assets -Force | Out-Null

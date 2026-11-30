@@ -123,7 +123,7 @@ jobs:
           $pfx = Join-Path $env:RUNNER_TEMP 'msix-signing.pfx'
           [System.IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:MSIX_PFX_BASE64))
           $msix = (Get-ChildItem "out/PiliBro_windows_$($env:msix_version)_x64.msix").FullName
-          windows/packaging/msix/complete-msix.ps1 -MsixPath $msix -PfxPath $pfx -Arch x64
+          windows/packaging/msix/complete-msix.ps1 -MsixPath $msix -PfxPath $pfx -Arch x64 -Version $env:msix_version
           Remove-Item $pfx -Force
 
       - name: 校验 MSIX
@@ -192,7 +192,7 @@ jobs:
         with:
           name: PiliBro-windows-x64
           path: |
-            PiliBro_windows_*_x64.msix
+            out/PiliBro_windows_*_x64.msix
             PiliBro_windows_*_x64_portable.zip
             out/*.xml
           if-no-files-found: error
@@ -324,7 +324,7 @@ jobs:
           $pfx = Join-Path $env:RUNNER_TEMP 'msix-signing.pfx'
           [System.IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:MSIX_PFX_BASE64))
           $msix = (Get-ChildItem "out/PiliBro_windows_$($env:msix_version)_arm64.msix").FullName
-          windows/packaging/msix/complete-msix.ps1 -MsixPath $msix -PfxPath $pfx -Arch arm64
+          windows/packaging/msix/complete-msix.ps1 -MsixPath $msix -PfxPath $pfx -Arch arm64 -Version $env:msix_version
           Remove-Item $pfx -Force
 
       - name: 校验 MSIX
@@ -392,7 +392,7 @@ jobs:
         with:
           name: PiliBro-windows-arm64
           path: |
-            PiliBro_windows_*_arm64.msix
+            out/PiliBro_windows_*_arm64.msix
             PiliBro_windows_*_arm64_portable.zip
             out/*.xml
           if-no-files-found: error
