@@ -252,6 +252,7 @@ dev_dependencies:
   flutter_lints: ^6.0.0
   flutter_native_splash: ^2.4.6
   jnigen: ^1.0.0
+  msix: ^3.16.9
 
 flutter_launcher_icons:
   android: true
@@ -308,3 +309,16 @@ flutter:
     - family: custom_icon
       fonts:
         - asset: assets/fonts/custom_icon.ttf
+
+msix_config:
+  display_name: PiliBro B站 哥哥科技
+  publisher_display_name: 哥哥科技
+  identity_name: BroTech.PiliBro
+  logo_path: assets/images/logo/logo_2.png
+  trim_logo: false
+  capabilities: internetClient
+  languages: zh-cn
+  protocol_activation: bilibili
+  install_certificate: false
+  store: false
+  publisher: CN=Waximell, C=CN

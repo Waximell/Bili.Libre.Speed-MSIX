@@ -1,0 +1,373 @@
+name: Windows 打包（MSIX + 便携 zip）
+
+# 只做编译与打包，不创建 Release。
+# 上游的 release.yml 与 prepare-release.yml 已挪到 .github/workflows-disabled/，
+# 需要发布时再单独写一步。
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_number:
+        description: '版本号第 4 段（留空 = git 提交数）'
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: package-windows-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  x64:
+    name: x64（便携 zip + MSIX）
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+      - name: 签出仓库
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: 检查签名密钥
+        shell: pwsh
+        env:
+          MSIX_PFX_BASE64: ${{ secrets.MSIX_PFX_BASE64 }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not $env:MSIX_PFX_BASE64) {
+            throw "缺少仓库 secret MSIX_PFX_BASE64，MSIX 无法签名。本机先执行：`n" +
+              "  `$b64 = [Convert]::ToBase64String([IO.File]::ReadAllBytes('C:\Users\Waximell\Files\Deepseek\PixEz\keys\pixez-woa.pfx'))`n" +
+              "  `$b64 | Set-Content pfx.b64 -Encoding ascii`n" +
+              "  gh secret set MSIX_PFX_BASE64 -R Waximell/Bili.Libre.Speed-MSIX < pfx.b64`n" +
+              "  gh secret set MSIX_PFX_PASSWORD -R Waximell/Bili.Libre.Speed-MSIX`n" +
+              "密码在密码管理器里，传完删掉 pfx.b64。"
+          }
+
+      - name: 装 Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version-file: pubspec.yaml
+          cache: true
+
+      - name: 定版本号
+        shell: pwsh
+        env:
+          BUILD_NUMBER_OVERRIDE: ${{ inputs.build_number }}
+        run: lib/scripts/build.ps1
+
+      - name: 计算 MSIX 版本号
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not $env:version) { throw 'build.ps1 没有导出 version' }
+          $msixVersion = $env:version -replace '\+', '.'
+          if ($msixVersion -notmatch '^\d+\.\d+\.\d+\.\d+$') { throw "MSIX 版本号格式不对：$msixVersion" }
+          foreach ($part in ($msixVersion -split '\.')) {
+            if ([int]$part -gt 65535) { throw "MSIX 版本号每段不能超过 65535：$msixVersion" }
+          }
+          Write-Output "MSIX 版本：$msixVersion"
+          Add-Content -Path $env:GITHUB_ENV -Value "msix_version=$msixVersion"
+
+      - name: 打补丁
+        shell: pwsh
+        run: lib/scripts/patch.ps1 windows
+
+      - name: media_kit 原生 D3D11 渲染
+        shell: pwsh
+        run: lib/scripts/media_kit_windows_d3d11.ps1
+
+      - name: 编译 x64
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force -Path "assets/BroTech/general/COPYING/License" | Out-Null
+          flutter build windows --release --dart-define-from-file=pili_release.json --no-pub
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: 生成并签名 MSIX
+        shell: pwsh
+        env:
+          MSIX_PFX_BASE64: ${{ secrets.MSIX_PFX_BASE64 }}
+          MSIX_PFX_PASSWORD: ${{ secrets.MSIX_PFX_PASSWORD }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $pfx = Join-Path $env:RUNNER_TEMP 'msix-signing.pfx'
+          [System.IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:MSIX_PFX_BASE64))
+
+          $msixArgs = @(
+            'run', 'msix:create',
+            '--build-windows=false',
+            '--architecture=x64',
+            "--certificate-path=$pfx",
+            "--certificate-password=$env:MSIX_PFX_PASSWORD",
+            '--output-path=out'
+          )
+          & dart @msixArgs
+          if ($LASTEXITCODE -ne 0) { throw "MSIX 生成失败（退出码 $LASTEXITCODE）" }
+
+          $msix = Get-ChildItem out -Filter *.msix | Select-Object -First 1
+          if (-not $msix) { throw '没产出 .msix' }
+          Rename-Item $msix.FullName "PiliBro_windows_$($env:msix_version)_x64.msix"
+          Get-ChildItem out | Select-Object Name, Length | Format-Table -AutoSize
+
+      - name: 校验 MSIX
+        shell: pwsh
+        env:
+          ARCH: x64
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $msix = (Get-ChildItem out -Filter *.msix | Select-Object -First 1).FullName
+          $sig = Get-AuthenticodeSignature $msix
+          Write-Output "签名状态：$($sig.Status)"
+          Write-Output "签名者：$($sig.SignerCertificate.Subject)"
+          if (-not $sig.SignerCertificate) { throw 'MSIX 没有签名' }
+          if ($sig.Status -eq 'HashMismatch') { throw 'MSIX 签名与包内容不一致' }
+          if ($sig.SignerCertificate.Subject -notmatch 'CN=Waximell') { throw "签名者不是预期证书：$($sig.SignerCertificate.Subject)" }
+
+          $makeappx = (Get-Command makeappx.exe -ErrorAction SilentlyContinue).Source
+          if (-not $makeappx) {
+            $makeappx = Get-ChildItem 'C:\Program Files (x86)\Windows Kits\10\bin' -Recurse -Filter makeappx.exe -ErrorAction SilentlyContinue |
+              Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
+          }
+          if (-not $makeappx) { Write-Warning '没找到 makeappx.exe，跳过包内容检查'; return }
+
+          $dir = Join-Path $env:RUNNER_TEMP 'msix-unpacked'
+          & $makeappx unpack /p $msix /d $dir /o | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw 'makeappx unpack 失败' }
+          Copy-Item (Join-Path $dir 'AppxManifest.xml') "out/msix-manifest-$($env:ARCH).xml" -Force
+
+          [xml]$m = Get-Content (Join-Path $dir 'AppxManifest.xml') -Raw
+          $id = $m.Package.Identity
+          Write-Output "Identity：$($id.Name) / $($id.Version) / $($id.ProcessorArchitecture)"
+          Write-Output "Publisher：$($id.Publisher)"
+          if ($id.Version -ne $env:msix_version) { throw "包内版本是 $($id.Version)，期望 $env:msix_version" }
+          if ($id.ProcessorArchitecture -ne $env:ARCH) { throw "包内架构是 $($id.ProcessorArchitecture)，期望 $env:ARCH" }
+          if ($id.Publisher -ne 'CN=Waximell, C=CN') { throw "包内 Publisher 是 $($id.Publisher)" }
+
+          $raw = Get-Content (Join-Path $dir 'AppxManifest.xml') -Raw
+          if ($raw -notmatch 'rescap:Capability Name="runFullTrust"') { throw 'manifest 里没有 runFullTrust 能力，打包后才启动不了' }
+
+          $assets = @(Get-ChildItem (Join-Path $dir 'Assets') -File -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Name)
+          Write-Output '包内图标：'
+          $assets | ForEach-Object { Write-Output "  $_" }
+          if (-not (Test-Path (Join-Path $dir 'resources.pri'))) { Write-Warning '包内没有 resources.pri，任务栏/开始菜单图标可能不生效' }
+          foreach ($n in 'Square44x44Logo.targetsize-32.png', 'Square44x44Logo.targetsize-32_altform-unplated.png') {
+            if ($assets -notcontains $n) { Write-Warning "包内缺少图标 $n" }
+          }
+
+          $app = @($m.Package.Applications.Application)[0]
+          $ext = @($app.Extensions.Extension) | Where-Object { $_.Category -eq 'windows.protocol' }
+          if (-not $ext) { throw '没有注册 bilibili 协议' }
+          Write-Output "协议：$(@($ext.Protocol)[0].Name)"
+
+      - name: 打包便携 zip
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $src = 'build/windows/x64/runner/Release'
+          Copy-Item 'windows/packaging/win32/Win7 跑不了？报错：参考方案！.txt' $src
+          $zip = "PiliBro_windows_$($env:msix_version)_x64_portable.zip"
+          Compress-Archive -Path "$src\*" -DestinationPath $zip -CompressionLevel Optimal
+          Get-Item $zip | Select-Object Name, Length | Format-Table -AutoSize
+
+      - name: 上传产物
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: PiliBro-windows-x64
+          path: |
+            PiliBro_windows_*_x64.msix
+            PiliBro_windows_*_x64_portable.zip
+            out/*.xml
+          if-no-files-found: error
+          retention-days: 7
+
+  arm64:
+    name: arm64（便携 zip + MSIX）
+    runs-on: windows-11-arm
+    timeout-minutes: 120
+    steps:
+      - name: 签出仓库
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: 检查签名密钥
+        shell: pwsh
+        env:
+          MSIX_PFX_BASE64: ${{ secrets.MSIX_PFX_BASE64 }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not $env:MSIX_PFX_BASE64) { throw '缺少仓库 secret MSIX_PFX_BASE64，MSIX 无法签名（见 x64 job 的提示）' }
+
+      - name: 装 Flutter（原生 ARM64）
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          # subosito/flutter-action 在 windows-11-arm 上不认 release manifest，直接浅克隆对应版本，让 Flutter 自己拉 arm64 的 dart-sdk
+          $ver = (Select-String -Path pubspec.yaml -Pattern 'flutter:\s*[''"]?([0-9]+\.[0-9]+\.[0-9]+)' | Select-Object -First 1).Matches[0].Groups[1].Value
+          if (-not $ver) { $ver = 'stable' }
+          $flutterDir = Join-Path $env:RUNNER_TEMP 'flutter'
+          git clone --depth 1 --branch $ver https://github.com/flutter/flutter.git $flutterDir
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Add-Content -Path $env:GITHUB_PATH -Value (Join-Path $flutterDir 'bin')
+          Add-Content -Path $env:GITHUB_ENV -Value "FLUTTER_ROOT=$flutterDir"
+          & (Join-Path $flutterDir 'bin\flutter.bat') --version
+          & (Join-Path $flutterDir 'bin\flutter.bat') pub get
+
+      - name: 确认 Dart 是 arm64
+        shell: pwsh
+        run: |
+          $v = (dart --version 2>&1 | Out-String).Trim()
+          Write-Output $v
+          if ($v -notmatch 'windows_arm64') { throw "Dart 不是 arm64 宿主：$v" }
+
+      - name: 定版本号
+        shell: pwsh
+        env:
+          BUILD_NUMBER_OVERRIDE: ${{ inputs.build_number }}
+        run: lib/scripts/build.ps1
+
+      - name: 计算 MSIX 版本号
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not $env:version) { throw 'build.ps1 没有导出 version' }
+          $msixVersion = $env:version -replace '\+', '.'
+          if ($msixVersion -notmatch '^\d+\.\d+\.\d+\.\d+$') { throw "MSIX 版本号格式不对：$msixVersion" }
+          foreach ($part in ($msixVersion -split '\.')) {
+            if ([int]$part -gt 65535) { throw "MSIX 版本号每段不能超过 65535：$msixVersion" }
+          }
+          Write-Output "MSIX 版本：$msixVersion"
+          Add-Content -Path $env:GITHUB_ENV -Value "msix_version=$msixVersion"
+
+      - name: 打补丁
+        shell: pwsh
+        run: lib/scripts/patch.ps1 windows
+
+      - name: media_kit 原生 D3D11 渲染
+        shell: pwsh
+        run: lib/scripts/media_kit_windows_d3d11.ps1
+
+      - name: 编译 arm64
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force -Path "assets/BroTech/general/COPYING/License" | Out-Null
+          flutter build windows --release --dart-define-from-file=pili_release.json --no-pub
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: 校验产物是 arm64
+        shell: pwsh
+        run: |
+          $exe = 'build\windows\arm64\runner\Release\pilibro.exe'
+          if (-not (Test-Path $exe)) { throw "没找到产物：$exe" }
+          $fs = [System.IO.File]::OpenRead((Resolve-Path $exe))
+          $br = New-Object System.IO.BinaryReader($fs)
+          $fs.Position = 0x3C
+          $pe = $br.ReadInt32()
+          $fs.Position = $pe + 4
+          $machine = $br.ReadUInt16()
+          $br.Close(); $fs.Close()
+          Write-Output ("PE Machine = 0x{0:X4}" -f $machine)
+          if ($machine -ne 0xAA64) { throw ("不是 arm64（0xAA64），实际 0x{0:X4}" -f $machine) }
+
+      - name: 生成并签名 MSIX
+        shell: pwsh
+        env:
+          MSIX_PFX_BASE64: ${{ secrets.MSIX_PFX_BASE64 }}
+          MSIX_PFX_PASSWORD: ${{ secrets.MSIX_PFX_PASSWORD }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $pfx = Join-Path $env:RUNNER_TEMP 'msix-signing.pfx'
+          [System.IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:MSIX_PFX_BASE64))
+
+          $msixArgs = @(
+            'run', 'msix:create',
+            '--build-windows=false',
+            '--architecture=arm64',
+            "--certificate-path=$pfx",
+            "--certificate-password=$env:MSIX_PFX_PASSWORD",
+            '--output-path=out'
+          )
+          & dart @msixArgs
+          if ($LASTEXITCODE -ne 0) { throw "MSIX 生成失败（退出码 $LASTEXITCODE）" }
+
+          $msix = Get-ChildItem out -Filter *.msix | Select-Object -First 1
+          if (-not $msix) { throw '没产出 .msix' }
+          Rename-Item $msix.FullName "PiliBro_windows_$($env:msix_version)_arm64.msix"
+          Get-ChildItem out | Select-Object Name, Length | Format-Table -AutoSize
+
+      - name: 校验 MSIX
+        shell: pwsh
+        env:
+          ARCH: arm64
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $msix = (Get-ChildItem out -Filter *.msix | Select-Object -First 1).FullName
+          $sig = Get-AuthenticodeSignature $msix
+          Write-Output "签名状态：$($sig.Status)"
+          Write-Output "签名者：$($sig.SignerCertificate.Subject)"
+          if (-not $sig.SignerCertificate) { throw 'MSIX 没有签名' }
+          if ($sig.Status -eq 'HashMismatch') { throw 'MSIX 签名与包内容不一致' }
+          if ($sig.SignerCertificate.Subject -notmatch 'CN=Waximell') { throw "签名者不是预期证书：$($sig.SignerCertificate.Subject)" }
+
+          $makeappx = (Get-Command makeappx.exe -ErrorAction SilentlyContinue).Source
+          if (-not $makeappx) {
+            $makeappx = Get-ChildItem 'C:\Program Files (x86)\Windows Kits\10\bin' -Recurse -Filter makeappx.exe -ErrorAction SilentlyContinue |
+              Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
+          }
+          if (-not $makeappx) { Write-Warning '没找到 makeappx.exe，跳过包内容检查'; return }
+
+          $dir = Join-Path $env:RUNNER_TEMP 'msix-unpacked'
+          & $makeappx unpack /p $msix /d $dir /o | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw 'makeappx unpack 失败' }
+          Copy-Item (Join-Path $dir 'AppxManifest.xml') "out/msix-manifest-$($env:ARCH).xml" -Force
+
+          [xml]$m = Get-Content (Join-Path $dir 'AppxManifest.xml') -Raw
+          $id = $m.Package.Identity
+          Write-Output "Identity：$($id.Name) / $($id.Version) / $($id.ProcessorArchitecture)"
+          Write-Output "Publisher：$($id.Publisher)"
+          if ($id.Version -ne $env:msix_version) { throw "包内版本是 $($id.Version)，期望 $env:msix_version" }
+          if ($id.ProcessorArchitecture -ne $env:ARCH) { throw "包内架构是 $($id.ProcessorArchitecture)，期望 $env:ARCH" }
+          if ($id.Publisher -ne 'CN=Waximell, C=CN') { throw "包内 Publisher 是 $($id.Publisher)" }
+
+          $raw = Get-Content (Join-Path $dir 'AppxManifest.xml') -Raw
+          if ($raw -notmatch 'rescap:Capability Name="runFullTrust"') { throw 'manifest 里没有 runFullTrust 能力，打包后才启动不了' }
+
+          $assets = @(Get-ChildItem (Join-Path $dir 'Assets') -File -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Name)
+          Write-Output '包内图标：'
+          $assets | ForEach-Object { Write-Output "  $_" }
+          if (-not (Test-Path (Join-Path $dir 'resources.pri'))) { Write-Warning '包内没有 resources.pri，任务栏/开始菜单图标可能不生效' }
+          foreach ($n in 'Square44x44Logo.targetsize-32.png', 'Square44x44Logo.targetsize-32_altform-unplated.png') {
+            if ($assets -notcontains $n) { Write-Warning "包内缺少图标 $n" }
+          }
+
+          $app = @($m.Package.Applications.Application)[0]
+          $ext = @($app.Extensions.Extension) | Where-Object { $_.Category -eq 'windows.protocol' }
+          if (-not $ext) { throw '没有注册 bilibili 协议' }
+          Write-Output "协议：$(@($ext.Protocol)[0].Name)"
+
+      - name: 打包便携 zip
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $src = 'build/windows/arm64/runner/Release'
+          $zip = "PiliBro_windows_$($env:msix_version)_arm64_portable.zip"
+          Compress-Archive -Path "$src\*" -DestinationPath $zip -CompressionLevel Optimal
+          Get-Item $zip | Select-Object Name, Length | Format-Table -AutoSize
+
+      - name: 上传产物
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: PiliBro-windows-arm64
+          path: |
+            PiliBro_windows_*_arm64.msix
+            PiliBro_windows_*_arm64_portable.zip
+            out/*.xml
+          if-no-files-found: error
+          retention-days: 7
