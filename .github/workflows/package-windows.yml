@@ -598,11 +598,13 @@ jobs:
 
           经初步测试与上游行为未发现偏离
 
-          msix 签名为我自行生成的密钥，不保证私钥安全，非常不建议信任，喜欢PiliBro请使用上游发行版
+          msix 签名为我自行生成的密钥，不保证私钥安全，非常不建议信任，喜欢 PiliBro 请使用上游发行版
 
           如果一定要使用本项目产物请务必使用便携 zip。
           EOF
           sed -i "s/@VERSION@/$FULL/g" notes.md
           shopt -s nullglob
           files=(dist/*.msixbundle dist/*.msix dist/*.zip)
-          gh release create "$TAG" "${files[@]}" --repo "$REPO" --target "$SHA" --title "PiliBro $TAG" --notes-file notes.md
+          # git 的 ref 名不允许空格，tag 用连字符，标题里保留空格
+          RELEASE_TAG="PiliBro-$TAG-Msixbundle"
+          gh release create "$RELEASE_TAG" "${files[@]}" --repo "$REPO" --target "$SHA" --title "PiliBro $TAG Msixbundle" --notes-file notes.md
