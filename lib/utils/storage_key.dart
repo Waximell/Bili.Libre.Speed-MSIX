@@ -109,6 +109,7 @@ abstract final class SettingBoxKey {
       brotherManualExitConfirmations = 'brotherManualExitConfirmations',
       pauseOnMinimize = 'pauseOnMinimize',
       pgcSkipType = 'pgcSkipType',
+      tripleMode = 'tripleMode',
       audioPlayMode = 'audioPlayMode',
       enableAudioFirst = 'enableAudioFirst',
       preferAudioEntry = 'preferAudioEntry',
@@ -441,7 +442,8 @@ abstract final class SettingBoxKey {
       reduceLuxColor = 'reduceLuxColor',
       liveCdnUrl = 'liveCdnUrl',
       saveReply = 'saveReply',
-      appFont = 'appFont';
+      appFont = 'appFont',
+      foldDepth = 'foldDepth';
 }
 
 abstract final class LocalCacheKey {

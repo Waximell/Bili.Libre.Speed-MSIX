@@ -14,7 +14,6 @@ import 'package:PiliBro/services/daily_checkin.dart';
 import 'package:PiliBro/utils/accounts.dart';
 import 'package:PiliBro/utils/accounts/account.dart';
 import 'package:PiliBro/utils/android/android_helper.dart';
-import 'package:PiliBro/utils/connectivity_utils.dart';
 import 'package:PiliBro/utils/page_utils.dart';
 import 'package:PiliBro/utils/share_utils.dart';
 import 'package:PiliBro/utils/storage.dart';
@@ -66,11 +65,7 @@ abstract final class Update {
   static ({bool systemVpn, bool appVpn}) _readAndroidVpn() {
     if (!Platform.isAndroid) return (systemVpn: false, appVpn: false);
     final info = PiliAndroidHelper.networkInfo();
-    if (info != null) {
-      return (systemVpn: info.systemVpn, appVpn: info.vpn);
-    }
-    final cur = ConnectivityUtils.current;
-    return (systemVpn: cur?.systemVpn ?? false, appVpn: cur?.vpn ?? false);
+    return (systemVpn: info?.systemVpn ?? false, appVpn: info?.vpn ?? false);
   }
 
   static bool _hasWindowsSystemProxy() {
@@ -361,7 +356,7 @@ abstract final class Update {
                                 ),
                                 TextButton(
                                   onPressed: () => PageUtils.launchURL(
-                                    '${Constants.sourceCodeUrl}/commits/${Constants.sourceBranch}',
+                                    '${Constants.sourceCodeUrl}/compare/${BuildConfig.versionName}..$version',
                                   ),
                                   child: Text(
                                     "点此查看完整更新(即commit)内容",
@@ -423,7 +418,7 @@ abstract final class Update {
                                   ),
                                   const SizedBox(width: 4),
                                   Text(
-                                    '浏览器更新',
+                                    '用浏览器打开',
                                     style: TextStyle(
                                       fontSize: 13,
                                       color: colorScheme.onSurface,
@@ -472,10 +467,12 @@ abstract final class Update {
                         ),
                       ),
                     ],
-                    // 发行仓：64 位便携包是 rar，32 位是 7z，32 位没有安装包
+                    // 发行仓：x64 有 rar 和 exe，WoA (ARM64) 只有 exe，32 位只有 7z
                     if (Platform.isWindows) ...[
                       if (Abi.current() == Abi.windowsIA32)
                         downloadBtn('7z', ext: '7z')
+                      else if (Abi.current() == Abi.windowsArm64)
+                        downloadBtn('exe', ext: 'exe')
                       else ...[
                         downloadBtn('rar', ext: 'rar'),
                         downloadBtn('exe', ext: 'exe'),
@@ -503,17 +500,29 @@ abstract final class Update {
     String? ext,
   }) async {
     final String plat;
+    final String? arch;
     if (Platform.isAndroid) {
       final androidInfo = await DeviceInfoPlugin().androidInfo;
       plat = androidInfo.supportedAbis.first;
+      arch = null;
     } else {
-      plat = Platform.operatingSystem;
+      final abi = Abi.current();
+      plat = abi == Abi.windowsArm64 ? 'WoA' : Platform.operatingSystem;
+      arch = switch (abi) {
+        Abi.windowsX64 => '_x64',
+        Abi.windowsArm64 => '_aarch64',
+        Abi.windowsIA32 => '_x86',
+        Abi.linuxX64 => '_amd64',
+        Abi.linuxArm64 => '_arm64',
+        _ => null,
+      };
     }
     final assets = data['assets'];
     if (assets is List && assets.isNotEmpty) {
       for (final i in assets) {
         final String name = i['name'];
         if (name.contains(plat) &&
+            (arch == null || name.contains(arch)) &&
             (ext == null || ext.isEmpty || name.endsWith(ext))) {
           final rawDigest = i['digest']?.toString();
           final expected = rawDigest != null && rawDigest.startsWith('sha256:')
@@ -568,7 +577,7 @@ abstract final class Update {
     final isExeInstaller = Platform.isWindows && fileName.endsWith('.exe');
     final baseDir = isExeInstaller || Platform.isIOS
         ? await getTemporaryDirectory()
-        : (await getDownloadsDirectory()) ?? await getTemporaryDirectory();
+        : (await getDownloadsDirectory())!;
     final dir = isExeInstaller || Platform.isIOS
         ? Directory('${baseDir.path}/installer')
         : baseDir;

@@ -3,24 +3,21 @@ import 'package:PiliBro/http/browser_ua.dart';
 import 'package:PiliBro/http/constants.dart';
 import 'package:PiliBro/http/init.dart';
 import 'package:PiliBro/utils/accounts.dart';
+import 'package:PiliBro/utils/accounts/account.dart';
 import 'package:PiliBro/utils/storage_pref.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/widgets.dart' show WidgetsBinding;
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
+import 'package:PiliBro/http/video.dart';
+import 'package:PiliBro/utils/id_utils.dart';
 
-/// 每日任务里要专门去做的几项，正常使用就有的登录、观看经验不另外做。
-/// 当天首次打开时一起发：漫画签到与阅读（开关）、分享视频、大会员积分签到与每日经验（大会员）、
-/// 银瓜子换硬币（开关）。今天已做过的算成功；全部成功提示一次，有失败就列出失败项
 abstract final class DailyCheckin {
   static bool get _vip => Pref.userInfoCache?.vipStatus == 1;
-
   static Options _form([Map<String, String>? headers]) => Options(
     contentType: Headers.formUrlEncodedContentType,
     headers: headers,
     extra: {'account': Accounts.main},
   );
-
-  // 漫画阅读按今年第几天打开轮流读的漫画与它的第一话，共 8 本
   static const _comics = [
     (28616, 492793),
     (29665, 570343),
@@ -38,10 +35,39 @@ abstract final class DailyCheckin {
       (_) => _report([
         if (Pref.mangaCheckin) ...[_manga(), _mangaRead(_comics[day & 7])],
         _share(),
-        if (_vip) ...[_vipPoints(), _vipExp()],
+        _dailyWatch(),
+        // 如果是大会员，再去领那 10 点经验
+        if (_vip) _vipExp(),
+        
         if (Pref.silver2coin) _silver2coin(),
       ]),
     );
+  }
+
+  static Future<String?> _dailyWatch() async {
+    await VideoHttp.heartBeatMobile(
+      Accounts.main.app,
+      Accounts.main as LoginAccount,
+      Accounts.main.accessKey!,
+      {
+        'aid': IdUtils.bv2av('BV19ZpB64E6D').toString(),
+        'cid': (await VideoHttp.videoIntro(bvid: 'BV19ZpB64E6D')).data!.cid
+            .toString(),
+        'mid': Accounts.main.mid.toString(),
+        'played_time': '120',
+        'realtime': '120',
+        'start_ts':
+            ((DateTime.now().millisecondsSinceEpoch ~/ 1000) - 120).toString(),
+        'type': '3',
+        'sub_type': '0',
+        'dt': '2',
+        'last_play_progress_time': '120',
+        'max_play_progress_time': '120',
+        'spmid': 'main.ugc-video-detail.0.0',
+        'from_spmid': 'tm.recommend.0.0',
+      },
+    );
+    return null;
   }
 
   static Future<void> _report(List<Future<String?>> tasks) async {
@@ -86,7 +112,6 @@ abstract final class DailyCheckin {
     ),
   );
 
-  // 直接上报一条阅读记录
   static Future<String?> _mangaRead((int, int) comic) async => _check(
     '漫画阅读',
     await Request().post(
@@ -108,25 +133,6 @@ abstract final class DailyCheckin {
       options: _form(),
     ),
   );
-
-  static Future<String?> _vipPoints() async {
-    final now = DateTime.now().millisecondsSinceEpoch;
-    return _check(
-      '大会员积分签到',
-      await Request().post(
-        '/pgc/activity/score/task/sign2',
-        queryParameters: {
-          'mobi_app': 'android',
-          'platform': 'android',
-          'csrf': Accounts.main.csrf,
-        },
-        data: {'device': 'phone', 't': now, 'ts': now ~/ 1000},
-        options: _form({
-          'referer': 'https://big.bilibili.com/mobile/bigPoint/task',
-        }),
-      ),
-    );
-  }
 
   static Future<String?> _share() async => _check(
     '分享视频',
