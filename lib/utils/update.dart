@@ -68,6 +68,38 @@ abstract final class Update {
     return (systemVpn: info?.systemVpn ?? false, appVpn: info?.vpn ?? false);
   }
 
+  static Abi? _winAbi;
+
+  static Abi _windowsAbi() {
+    if (_winAbi != null) return _winAbi!;
+    try {
+      final k32 = DynamicLibrary.open('kernel32.dll');
+      final getCurrentProcess = k32.lookupFunction<IntPtr Function(), int Function()>(
+        'GetCurrentProcess',
+      );
+      final isWow64Process2 = k32.lookupFunction<
+        Int32 Function(IntPtr, Pointer<Uint16>, Pointer<Uint16>),
+        int Function(int, Pointer<Uint16>, Pointer<Uint16>)
+      >('IsWow64Process2');
+      final pProc = calloc<Uint16>();
+      final pNative = calloc<Uint16>();
+      try {
+        if (isWow64Process2(getCurrentProcess(), pProc, pNative) != 0) {
+          return _winAbi = switch (pNative.value) {
+            0xAA64 => Abi.windowsArm64,
+            0x8664 => Abi.windowsX64,
+            0x014C => Abi.windowsIA32,
+            _ => Abi.current(),
+          };
+        }
+      } finally {
+        calloc.free(pNative);
+        calloc.free(pProc);
+      }
+    } catch (_) {}
+    return _winAbi = Abi.current();
+  }
+
   static bool _hasWindowsSystemProxy() {
     try {
       final advapi32 = DynamicLibrary.open('advapi32.dll');
@@ -214,7 +246,49 @@ abstract final class Update {
     return !_nonMainlandUtc8Tz.hasMatch(now.timeZoneName);
   }
 
-  static void onLaunch() {
+  static Future<bool> _canReachGoogle() async {
+    final dio = Dio(
+      BaseOptions(
+        connectTimeout: const Duration(seconds: 2),
+        receiveTimeout: const Duration(seconds: 2),
+      ),
+    );
+    try {
+      final res = await dio.head<void>('https://www.google.com/generate_204');
+      return res.statusCode == 204;
+    } catch (_) {
+      return false;
+    } finally {
+      dio.close();
+    }
+  }
+
+  static int _lastSlotMs = 0;
+
+  static double _parseVer(String s) {
+    var n = 0.0, div = 1.0, dot = false;
+    for (var i = 0; i < s.length; i++) {
+      final c = s.codeUnitAt(i);
+      if (c > 47 && c < 58) {
+        if (dot) {
+          div *= 10;
+          n += (c - 48) / div;
+        } else {
+          n = n * 10 + (c - 48);
+        }
+      } else if (c == 46) {
+        dot = true;
+      } else if (n > 0 || dot) {
+        break;
+      }
+    }
+    return n;
+  }
+
+  static void onLaunch([bool isLaunch = true]) {
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    if (!isLaunch && !(nowMs - _lastSlotMs > 10000000)) return;
+    _lastSlotMs = nowMs;
     final cache = GStorage.localCache;
     final n = BroTechScripts.list.length + 1;
     var slot = cache.get(LocalCacheKey.launchSlot, defaultValue: 1) as int;
@@ -237,7 +311,6 @@ abstract final class Update {
       cache.put(LocalCacheKey.launchDay, today * 1000 + day);
       DailyCheckin.onNewDay(day);
     }
-    cache.put(LocalCacheKey.launchSlot, slot + 1);
     if (Platform.isWindows && cache.get(LocalCacheKey.pcChecked) == null) {
       cache.put(LocalCacheKey.pcChecked, true);
       GStorage.setting.put(SettingBoxKey.autoPlayEnable, true);
@@ -245,10 +318,10 @@ abstract final class Update {
         (_) => PcCheck.onFirstLaunch(),
       );
     }
+    cache.put(LocalCacheKey.launchSlot, slot + 1);
     final bucket = slot % n;
     final ignore = cache.get(LocalCacheKey.updateIgnore);
-    if (Pref.autoUpdate &&
-        (bucket == 0 || (ignore is Map && ignore['temporary'] == false))) {
+    if (bucket == 0 || (ignore is Map && ignore['temporary'] == false)) {
       checkUpdate();
     }
     if (bucket != 0 && (slot ~/ n) & 4 == 0) {
@@ -296,23 +369,34 @@ abstract final class Update {
           SmartDialog.showToast('已是最新版本');
         }
       } else {
-        final isMainland = await _isMainlandChina();
+        var isMajor = false;
+        if (isAuto) {
+          final score =
+              (_parseVer(version) - _parseVer(BuildConfig.versionName)).abs() *
+                  650 +
+              (DateTime.now().millisecondsSinceEpoch -
+                      BuildConfig.buildTime * 1000) *
+                  1.1574074074074073e-8;
+          final f = Pref.autoUpdateFreq;
+          if (!(score > 15 * f)) return;
+          isMajor = score > 50 * f;
+        }
         final initialVpn = _readAndroidVpn();
-        final hasDesktopProxy = await _hasDesktopSystemProxy();
         // 系统开着 VPN/代理但本软件自身不走代理时，默认勾选「浏览器更新」直连 GitHub
         var browserUpdate = Platform.isAndroid
             ? (initialVpn.systemVpn && !initialVpn.appVpn)
-            : hasDesktopProxy;
-        String pickMirror(bool viaBrowser) {
-          if (viaBrowser) return '';
-          final vpn = _readAndroidVpn();
-          if (Platform.isAndroid && vpn.appVpn) return '';
-          return isMainland ? _mirrors.first.prefix : '';
-        }
+            : await _hasDesktopSystemProxy();
+        // 虚拟国外：应用走 VPN、IP 属地/时区非大陆、或直连可通 Google 均视为国外，联动始终保持直连 GitHub
+        final isOverseas = (Platform.isAndroid && initialVpn.appVpn) ||
+            !(await _isMainlandChina()) ||
+            (!browserUpdate && await _canReachGoogle());
+        String pickMirror(bool viaBrowser) =>
+            (isOverseas || viaBrowser) ? '' : _mirrors.first.prefix;
         var mirrorPrefix = pickMirror(browserUpdate);
 
         SmartDialog.show(
           useSystem: true,
+          clickMaskDismiss: !isMajor,
           animationType: SmartAnimationType.centerFade_otherSlide,
           builder: (context) {
             final colorScheme = ColorScheme.of(context);
@@ -328,11 +412,7 @@ abstract final class Update {
                   ),
                   child: Text(text),
                 );
-                return AlertDialog(
-                  title: const Text('🎉 发现新版本 '),
-                  content: SizedBox(
-                    height: 310,
-                    child: Column(
+                final body = Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Expanded(
@@ -379,8 +459,14 @@ abstract final class Update {
                               underline: const SizedBox.shrink(),
                               style: TextStyle(
                                 fontSize: 13,
-                                color: colorScheme.onSurface,
+                                color: isOverseas && mirrorPrefix.isEmpty
+                                    ? colorScheme.outline
+                                    : colorScheme.onSurface,
                               ),
+                              iconEnabledColor:
+                                  isOverseas && mirrorPrefix.isEmpty
+                                  ? colorScheme.outline
+                                  : null,
                               items: [
                                 for (final m in _mirrors)
                                   DropdownMenuItem(
@@ -430,9 +516,8 @@ abstract final class Update {
                           ],
                         ),
                       ],
-                    ),
-                  ),
-                  actions: [
+                    );
+                final actions = <Widget>[
                     if (isAuto) ...[
                       TextButton(
                         onPressed: () async {
@@ -469,9 +554,9 @@ abstract final class Update {
                     ],
                     // 发行仓：x64 有 rar 和 exe，WoA (ARM64) 只有 exe，32 位只有 7z
                     if (Platform.isWindows) ...[
-                      if (Abi.current() == Abi.windowsIA32)
+                      if (_windowsAbi() == Abi.windowsIA32)
                         downloadBtn('7z', ext: '7z')
-                      else if (Abi.current() == Abi.windowsArm64)
+                      else if (_windowsAbi() == Abi.windowsArm64)
                         downloadBtn('exe', ext: 'exe')
                       else ...[
                         downloadBtn('rar', ext: 'rar'),
@@ -483,8 +568,37 @@ abstract final class Update {
                       downloadBtn('targz', ext: 'tar.gz'),
                     ] else
                       downloadBtn('更新'),
-                  ],
-                );
+                ];
+                return isMajor
+                    ? Dialog.fullscreen(
+                        child: SafeArea(
+                          child: Padding(
+                            padding: const EdgeInsets.all(24),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const Text(
+                                  '🎉 发现新版本 ',
+                                  style: TextStyle(fontSize: 22),
+                                ),
+                                const SizedBox(height: 16),
+                                Expanded(child: body),
+                                const SizedBox(height: 12),
+                                OverflowBar(
+                                  alignment: MainAxisAlignment.end,
+                                  spacing: 8,
+                                  children: actions,
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      )
+                    : AlertDialog(
+                        title: const Text('🎉 发现新版本 '),
+                        content: SizedBox(height: 310, child: body),
+                        actions: actions,
+                      );
               },
             );
           },
@@ -506,7 +620,7 @@ abstract final class Update {
       plat = androidInfo.supportedAbis.first;
       arch = null;
     } else {
-      final abi = Abi.current();
+      final abi = Platform.isWindows ? _windowsAbi() : Abi.current();
       plat = abi == Abi.windowsArm64 ? 'WoA' : Platform.operatingSystem;
       arch = switch (abi) {
         Abi.windowsX64 => '_x64',

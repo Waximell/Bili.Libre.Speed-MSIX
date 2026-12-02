@@ -2,22 +2,23 @@ import 'package:PiliBro/http/api.dart';
 import 'package:PiliBro/http/browser_ua.dart';
 import 'package:PiliBro/http/constants.dart';
 import 'package:PiliBro/http/init.dart';
+import 'package:PiliBro/http/user.dart';
+import 'package:PiliBro/http/video.dart';
 import 'package:PiliBro/utils/accounts.dart';
-import 'package:PiliBro/utils/accounts/account.dart';
 import 'package:PiliBro/utils/storage_pref.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/widgets.dart' show WidgetsBinding;
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
-import 'package:PiliBro/http/video.dart';
-import 'package:PiliBro/utils/id_utils.dart';
 
 abstract final class DailyCheckin {
   static bool get _vip => Pref.userInfoCache?.vipStatus == 1;
+
   static Options _form([Map<String, String>? headers]) => Options(
     contentType: Headers.formUrlEncodedContentType,
     headers: headers,
     extra: {'account': Accounts.main},
   );
+
   static const _comics = [
     (28616, 492793),
     (29665, 570343),
@@ -31,43 +32,40 @@ abstract final class DailyCheckin {
 
   static void onNewDay(int day) {
     if (!Accounts.main.isLogin) return;
-    WidgetsBinding.instance.addPostFrameCallback(
-      (_) => _report([
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _report([
         if (Pref.mangaCheckin) ...[_manga(), _mangaRead(_comics[day & 7])],
         _share(),
-        _dailyWatch(),
-        // 如果是大会员，再去领那 10 点经验
-        if (_vip) _vipExp(),
-        
+        if (_vip) _vipPoints(),
         if (Pref.silver2coin) _silver2coin(),
-      ]),
-    );
+      ]);
+      _dailyWatch();
+    });
   }
 
-  static Future<String?> _dailyWatch() async {
-    await VideoHttp.heartBeatMobile(
-      Accounts.main.app,
-      Accounts.main as LoginAccount,
-      Accounts.main.accessKey!,
-      {
-        'aid': IdUtils.bv2av('BV19ZpB64E6D').toString(),
-        'cid': (await VideoHttp.videoIntro(bvid: 'BV19ZpB64E6D')).data!.cid
-            .toString(),
-        'mid': Accounts.main.mid.toString(),
-        'played_time': '120',
-        'realtime': '120',
-        'start_ts':
-            ((DateTime.now().millisecondsSinceEpoch ~/ 1000) - 120).toString(),
-        'type': '3',
-        'sub_type': '0',
-        'dt': '2',
-        'last_play_progress_time': '120',
-        'max_play_progress_time': '120',
-        'spmid': 'main.ugc-video-detail.0.0',
-        'from_spmid': 'tm.recommend.0.0',
+  static Future<void> _dailyWatch() async {
+    final cid = (await VideoHttp.videoIntro(bvid: 'BV19ZpB64E6D')).data.cid!;
+    await Request().post(
+      Api.heartBeat,
+      data: {
+        'bvid': 'BV19ZpB64E6D',
+        'cid': cid,
+        'type': 3,
+        'played_time': DateTime.now().millisecondsSinceEpoch % 250 + 100,
+        'csrf': Accounts.main.csrf,
       },
+      options: _form(),
     );
-    return null;
+    if (_vip) {
+      await Future<void>.delayed(const Duration(seconds: 9));
+      final err = await _vipExp();
+      if (err != null) SmartDialog.showToast(err);
+    }
+    await Future<void>.delayed(const Duration(seconds: 3));
+    await UserHttp.delHistory(
+      'archive_117434824589788',
+      account: Accounts.main,
+    );
   }
 
   static Future<void> _report(List<Future<String?>> tasks) async {
@@ -133,6 +131,25 @@ abstract final class DailyCheckin {
       options: _form(),
     ),
   );
+
+  static Future<String?> _vipPoints() async {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    return _check(
+      '大会员积分签到',
+      await Request().post(
+        '/pgc/activity/score/task/sign2',
+        queryParameters: {
+          'mobi_app': 'android',
+          'platform': 'android',
+          'csrf': Accounts.main.csrf,
+        },
+        data: {'device': 'phone', 't': now, 'ts': now ~/ 1000},
+        options: _form({
+          'referer': 'https://big.bilibili.com/mobile/bigPoint/task',
+        }),
+      ),
+    );
+  }
 
   static Future<String?> _share() async => _check(
     '分享视频',
