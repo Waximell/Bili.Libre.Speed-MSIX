@@ -1,4 +1,4 @@
-import 'dart:io' show File, FileMode, Platform;
+import 'dart:io' show File, Platform;
 import 'dart:ui' show PlatformDispatcher;
 
 import 'package:PiliBro/common/constants.dart';
@@ -27,20 +27,6 @@ import 'package:get/get_core/src/get_main.dart';
 import 'package:get/get_instance/src/extension_instance.dart';
 import 'package:jni/jni.dart' show JStringExtension;
 import 'package:path/path.dart' as path;
-
-/// 临时诊断：把 SMTC 链路的关键节点写进应用目录，排查直播与封面问题
-int _smtcTraceCount = 0;
-void smtcTrace(String message) {
-  if (!Platform.isWindows || _smtcTraceCount > 80) return;
-  _smtcTraceCount++;
-  try {
-    File(path.join(appSupportDirPath, 'smtc-trace.log')).writeAsStringSync(
-      '${DateTime.now().toIso8601String()} $message\n',
-      mode: FileMode.append,
-      flush: true,
-    );
-  } catch (_) {}
-}
 
 Future<VideoPlayerServiceHandler> initAudioService() {
   if (Platform.isLinux) {
@@ -181,9 +167,6 @@ class VideoPlayerServiceHandler extends BaseAudioHandler with SeekHandler {
     String? debugLabel,
   }) {
     if (!enableBackgroundPlay || _item.isEmpty) {
-      smtcTrace(
-        '状态跳过 bg=$enableBackgroundPlay items=${_item.length} live=$isLive status=$status',
-      );
       return;
     }
 
@@ -219,9 +202,6 @@ class VideoPlayerServiceHandler extends BaseAudioHandler with SeekHandler {
       isLive,
       position: position,
       speed: speed,
-    );
-    smtcTrace(
-      '状态上报 $status/$processingState playing=$playing live=$isLive pos=${position.inSeconds}s',
     );
   }
 
@@ -370,13 +350,9 @@ class VideoPlayerServiceHandler extends BaseAudioHandler with SeekHandler {
           artUri: uri,
         );
       default:
-        smtcTrace('详情未识别：${data.runtimeType}');
         return;
     }
     _item.add(mediaItem);
-    smtcTrace(
-      '详情 ${data.runtimeType} id=$id title=${mediaItem.title} art=${mediaItem.artUri}',
-    );
     setMediaItem(mediaItem);
   }
 
