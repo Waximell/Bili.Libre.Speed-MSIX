@@ -16,7 +16,7 @@ import 'package:PiliBro/plugin/pl_player/controller.dart';
 import 'package:PiliBro/plugin/pl_player/models/play_status.dart';
 import 'package:PiliBro/services/playback_stats_service.dart';
 import 'package:PiliBro/utils/android/bindings.g.dart';
-import 'package:PiliBro/utils/image_utils.dart';
+import 'package:PiliBro/utils/extension/string_ext.dart';
 import 'package:PiliBro/utils/path_utils.dart';
 import 'package:PiliBro/utils/storage_pref.dart';
 import 'package:audio_service/audio_service.dart';
@@ -27,6 +27,20 @@ import 'package:get/get_core/src/get_main.dart';
 import 'package:get/get_instance/src/extension_instance.dart';
 import 'package:jni/jni.dart' show JStringExtension;
 import 'package:path/path.dart' as path;
+
+/// 临时诊断：把 SMTC 链路的关键节点写进应用目录，排查直播与封面问题
+int _smtcTraceCount = 0;
+void smtcTrace(String message) {
+  if (!Platform.isWindows || _smtcTraceCount > 80) return;
+  _smtcTraceCount++;
+  try {
+    File(path.join(appSupportDirPath, 'smtc-trace.log')).writeAsStringSync(
+      '${DateTime.now().toIso8601String()} $message\n',
+      mode: FileMode.append,
+      flush: true,
+    );
+  } catch (_) {}
+}
 
 Future<VideoPlayerServiceHandler> initAudioService() {
   if (Platform.isLinux) {
@@ -167,6 +181,9 @@ class VideoPlayerServiceHandler extends BaseAudioHandler with SeekHandler {
     String? debugLabel,
   }) {
     if (!enableBackgroundPlay || _item.isEmpty) {
+      smtcTrace(
+        '状态跳过 bg=$enableBackgroundPlay items=${_item.length} live=$isLive status=$status',
+      );
       return;
     }
 
@@ -202,6 +219,9 @@ class VideoPlayerServiceHandler extends BaseAudioHandler with SeekHandler {
       isLive,
       position: position,
       speed: speed,
+    );
+    smtcTrace(
+      '状态上报 $status/$processingState playing=$playing live=$isLive pos=${position.inSeconds}s',
     );
   }
 
@@ -272,7 +292,12 @@ class VideoPlayerServiceHandler extends BaseAudioHandler with SeekHandler {
     // }
     if (data == null) return;
 
-    Uri getUri(String? cover) => Uri.parse(ImageUtils.safeThumbnailUrl(cover));
+    // 系统媒体浮层（SMTC）由 Windows 自己解码，WebP 要额外的系统扩展，
+    // 所以这里给原图地址，不走 CDN 的 @xxx.webp 缩略图改写
+    Uri? getUri(String? cover) {
+      final url = cover.http2https;
+      return url.isEmpty ? null : Uri.parse(url);
+    }
 
     final id = '$cid$herotag';
     final MediaItem mediaItem;
@@ -345,9 +370,13 @@ class VideoPlayerServiceHandler extends BaseAudioHandler with SeekHandler {
           artUri: uri,
         );
       default:
+        smtcTrace('详情未识别：${data.runtimeType}');
         return;
     }
     _item.add(mediaItem);
+    smtcTrace(
+      '详情 ${data.runtimeType} id=$id title=${mediaItem.title} art=${mediaItem.artUri}',
+    );
     setMediaItem(mediaItem);
   }
 
