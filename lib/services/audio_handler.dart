@@ -1,4 +1,4 @@
-import 'dart:io' show File, Platform;
+import 'dart:io' show File, FileMode, Platform;
 import 'dart:ui' show PlatformDispatcher;
 
 import 'package:PiliBro/common/constants.dart';
