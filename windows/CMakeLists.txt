@@ -47,6 +47,10 @@ endfunction()
 
 add_compile_options(/utf-8)
 
+# audio_service_win 的 C++/WinRT 头会拉进 <experimental/coroutine>，MSVC 14.52（VS 18）
+# 起把它的弃用警告升级成硬错误；官方给的开关就是定义这个宏。只影响编译期告警，不改行为。
+add_compile_definitions(_SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS)
+
 # Flutter library and tool build rules.
 set(FLUTTER_MANAGED_DIR "${CMAKE_CURRENT_SOURCE_DIR}/flutter")
 add_subdirectory(${FLUTTER_MANAGED_DIR})
