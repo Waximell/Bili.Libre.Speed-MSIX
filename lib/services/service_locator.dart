@@ -11,3 +11,9 @@ Future<void> setupServiceLocator() async {
   audioSessionHandler = AudioSessionHandler();
   PlaybackFocus.init();
 }
+
+/// Windows 只接系统媒体控制（SMTC，走 audio_service_win），
+/// audio_session 那套焦点与打断在桌面端用不上，所以不初始化
+Future<void> setupWindowsMediaSession() async {
+  videoPlayerServiceHandler = await initAudioService();
+}

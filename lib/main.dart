@@ -197,6 +197,7 @@ void main() async {
         ),
       );
     }
+    await setupWindowsMediaSession();
   } else if (Platform.isMacOS || Platform.isLinux) {
     await setupServiceLocator();
   }
