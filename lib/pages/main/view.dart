@@ -51,6 +51,7 @@ class _MainAppState extends PopScopeState<MainApp>
   void initState() {
     super.initState();
     addObserverMobile(this);
+    PlaybackBar.restoreOnLaunch();
     if (Platform.isMacOS) {
       HardwareKeyboard.instance.addHandler(_handleKeyEvent);
     }
@@ -107,6 +108,8 @@ class _MainAppState extends PopScopeState<MainApp>
         ..checkUnreadDynamic()
         ..checkDefaultSearch(true)
         ..checkUnread(_mainController.useBottomNav);
+    } else if (state == AppLifecycleState.paused) {
+      PlaybackBar.flushPendingVideo();
     }
   }
 

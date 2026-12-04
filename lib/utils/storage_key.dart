@@ -1,5 +1,4 @@
 // ignore_for_file: constant_identifier_names
-
 abstract final class SettingBoxKey {
   static const String btmProgressBehavior = 'btmProgressBehavior',
       fixedBottomProgress = 'fixedBottomProgress',
@@ -116,7 +115,11 @@ abstract final class SettingBoxKey {
       showBatteryLevel = 'showBatteryLevel',
       playerVolume = 'playerVolume',
       maxVolume = 'maxVolume',
-      vivoFixedVolume = 'vivoFixedVolume';
+      vivoFixedVolume = 'vivoFixedVolume',
+      audioLogKeepCycles = 'audioLogKeepCycles',
+      restorePlaybackBarOnLaunch = 'restorePlaybackBarOnLaunch',
+      lastAudioState = 'lastAudioState',
+      lastVideoState = 'lastVideoState';
 
   static const String enableVerticalExpand = 'enableVerticalExpand',
       feedBackEnable = 'feedBackEnable',

@@ -52,6 +52,7 @@ abstract final class AudioPlaybackSession {
 
   static void onPageClosed() {
     if (visiblePages.value > 0) visiblePages.value--;
+    current.value?.saveSnapshot();
     if (Pref.audioContinueOnLeave) return;
     // 页面还在释放中，等这一帧结束再关；期间又打开了听视频页就不关
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -100,7 +101,7 @@ abstract final class AudioPlaybackSession {
     current.value = null;
     _arguments = null;
     WidgetsBinding.instance.removeObserver(_lifecycle);
-    active?.onPause();
+    active?.onPause(save: false);
     if (Get.isRegistered<AudioController>(tag: _tag)) {
       Get.delete<AudioController>(tag: _tag, force: true);
     }
@@ -116,6 +117,7 @@ class _BackgroundPause with WidgetsBindingObserver {
     final controller = AudioPlaybackSession.current.value;
     if (controller == null) return;
     if (state == AppLifecycleState.paused) {
+      controller.saveSnapshot();
       if (!controller.isPlaying()) return;
       PlaybackFocus.keepInBackground(
         Pref.audioBackgroundPlay,
