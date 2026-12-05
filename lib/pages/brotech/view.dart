@@ -9,6 +9,8 @@ import 'package:PiliBro/utils/device_utils.dart';
 import 'package:PiliBro/utils/permission_handler.dart';
 import 'package:PiliBro/utils/platform_utils.dart';
 import 'package:PiliBro/utils/storage.dart';
+import 'package:PiliBro/utils/storage_key.dart';
+import 'package:PiliBro/utils/storage_pref.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
@@ -120,6 +122,10 @@ class _BroTechPageState extends State<BroTechPage> {
   void _onHostSubmitted(String value) {
     if (value.trim() != '哥哥科技') return;
     GStorage.localCache.put(_consentKey, _unlockMatch);
+    GStorage.setting.put(
+      SettingBoxKey.hideSettingGateway,
+      !Pref.hideSettingGateway,
+    );
     _host.clear();
     SmartDialog.showToast('已解锁账号密码');
   }
@@ -293,7 +299,8 @@ class _BroTechPageState extends State<BroTechPage> {
                             }
                             if (Platform.isWindows) {
                               await Process.run('explorer.exe', [
-                                '/select,${file.path}',
+                                '/select,',
+                                file.absolute.path.replaceAll('/', '\\'),
                               ]);
                             } else if (Platform.isMacOS) {
                               await Process.run('open', ['-R', file.path]);
@@ -419,21 +426,24 @@ class _BroTechPageState extends State<BroTechPage> {
       body: ListView(
         children: [
           if (_presets.isNotEmpty) ...[
-            header('快捷入口（长按编辑）'),
+            header('快捷入口（右键编辑）'),
             for (final preset in _presets)
-              ListTile(
-                leading: const Icon(Icons.bookmark_outline),
-                title: Text(preset.title),
-                subtitle: Text(
-                  preset.runAt == BroTechRunAt.body
-                      ? preset.host
-                      : '${preset.host} · ${preset.runAt.key}',
+              GestureDetector(
+                onSecondaryTap: () => _editExisting(preset),
+                child: ListTile(
+                  leading: const Icon(Icons.bookmark_outline),
+                  title: Text(preset.title),
+                  subtitle: Text(
+                    preset.runAt == BroTechRunAt.body
+                        ? preset.host
+                        : '${preset.host} · ${preset.runAt.key}',
+                  ),
+                  trailing: preset.pass == null
+                      ? null
+                      : const Icon(Icons.key_outlined, size: 18),
+                  onTap: () => _launch(preset, isNew: false),
+                  onLongPress: () => _editExisting(preset),
                 ),
-                trailing: preset.pass == null
-                    ? null
-                    : const Icon(Icons.key_outlined, size: 18),
-                onTap: () => _launch(preset, isNew: false),
-                onLongPress: () => _editExisting(preset),
               ),
           ],
           header('新建：填好地址和注入时机后点品牌<拒绝软漏油和万物皆“刷”机从我做起>'),
