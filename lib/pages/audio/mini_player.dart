@@ -69,8 +69,14 @@ abstract final class PlaybackBar {
     _videoDirty = true;
   }
 
-  /// Clear video bar (e.g. completed video or manual close) and mark dirty for flush.
-  static void clearLastVideo() {
+  /// Clear video bar. Pass [immediate] on manual close to remove persisted state right away.
+  static void clearLastVideo({bool immediate = false}) {
+    if (immediate) {
+      lastVideo.value = null;
+      _videoDirty = false;
+      GStorage.setting.delete(SettingBoxKey.lastVideoState);
+      return;
+    }
     if (lastVideo.value != null) {
       lastVideo.value = null;
       _videoDirty = true;
@@ -403,7 +409,7 @@ class PlaybackMiniBar extends StatelessWidget {
       IconButton(
         tooltip: '关闭',
         icon: const Icon(Icons.close_rounded),
-        onPressed: PlaybackBar.clearLastVideo,
+        onPressed: () => PlaybackBar.clearLastVideo(immediate: true),
       ),
     ],
   );

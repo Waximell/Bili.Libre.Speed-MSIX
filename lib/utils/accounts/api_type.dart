@@ -57,6 +57,7 @@ abstract final class ApiType {
       // Api.articleView,
       // Api.articleInfo,
     },
+
     AccountType.recommend: {
       Api.recommendListWeb,
       Api.recommendListApp,

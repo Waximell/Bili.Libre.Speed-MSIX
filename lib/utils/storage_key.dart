@@ -448,7 +448,14 @@ abstract final class SettingBoxKey {
       liveCdnUrl = 'liveCdnUrl',
       saveReply = 'saveReply',
       appFont = 'appFont',
-      foldDepth = 'foldDepth';
+      foldDepth = 'foldDepth',
+      avoidCrossIspIpv6Enable = 'avoidCrossIspIpv6Enable',
+      avoidCrossIspIpv6Mode = 'avoidCrossIspIpv6Mode',
+      avoidCrossIspIpv6Matrix = 'avoidCrossIspIpv6Matrix',
+      avoidCrossIspIpv6Start = 'avoidCrossIspIpv6Start',
+      avoidCrossIspIpv6End = 'avoidCrossIspIpv6End',
+      avoidCrossIspIpv6Strict = 'avoidCrossIspIpv6Strict',
+      avoidCrossIspIpv6Toast = 'avoidCrossIspIpv6Toast';
 }
 
 abstract final class LocalCacheKey {

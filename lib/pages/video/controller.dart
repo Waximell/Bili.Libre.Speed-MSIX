@@ -63,6 +63,7 @@ import 'package:PiliBro/services/rcmd_report.dart';
 import 'package:PiliBro/utils/accounts.dart';
 import 'package:PiliBro/utils/audio_first_mode.dart';
 import 'package:PiliBro/utils/connectivity_utils.dart';
+import 'package:PiliBro/utils/cross_isp_ipv6.dart';
 import 'package:PiliBro/utils/extension/context_ext.dart';
 import 'package:PiliBro/utils/extension/iterable_ext.dart';
 import 'package:PiliBro/utils/extension/nested_scroll_ext.dart';
@@ -980,12 +981,134 @@ class VideoDetailController extends GetxController
     return null;
   }
 
+  final Map<String, int> _sessionBlockedHosts = <String, int>{};
+  int _sessionBlockedGen = 0;
+
+  Future<void> _applyCrossIspIpv6Guard() async {
+    final gen = CrossIspIpv6.cacheGeneration;
+    if (_sessionBlockedGen != gen) {
+      _sessionBlockedHosts.clear();
+      _sessionBlockedGen = gen;
+    }
+    final hostCache = Map<String, int>.of(_sessionBlockedHosts);
+    if (data.dash != null) {
+      final videoPick = await CrossIspIpv6.pickCandidate(
+        firstVideo.playUrls,
+        cdnPriority: _cdnPriority,
+        startCdnIndex: _cdnIndex,
+        hostCache: hostCache,
+      );
+      final audioList = data.dash?.audio;
+      AudioItem? currentAudio;
+      if (audioList != null && audioList.isNotEmpty) {
+        currentAudio = currentAudioQa == null
+            ? audioList.first
+            : audioList.firstWhere(
+                (i) => i.id == currentAudioQa!.code,
+                orElse: () => audioList.first,
+              );
+      }
+      if (videoPick != null) {
+        if (videoPick.url case final pickedUrl?) {
+          videoUrl = pickedUrl;
+          if (videoPick.switchedCdn) _cdnIndex = videoPick.cdnIndex;
+          if (currentAudio != null) {
+            if (VideoUtils.disableAudioCDN ||
+                (!videoPick.switchedCdn && videoPick.blockedPrefix != 0)) {
+              final audioPick = await CrossIspIpv6.pickCandidate(
+                currentAudio.playUrls,
+                cdnPriority: _cdnPriority,
+                startCdnIndex: _cdnIndex,
+                hostCache: hostCache,
+                isAudio: true,
+              );
+              if (audioPick?.url case final pickedAudio?) {
+                audioUrl = pickedAudio;
+              }
+            } else if (videoPick.switchedCdn) {
+              audioUrl = _getCdnUrl(currentAudio.playUrls, isAudio: true);
+            }
+          }
+          if (videoPick.blockedPrefix != 0 && CrossIspIpv6.showToast) {
+            SmartDialog.showToast(
+              '已拦截跨网 IPv6（${CrossIspIpv6.describePrefix(videoPick.blockedPrefix)}），切换至 ${videoPick.switchedCdn ? videoPick.cdn.desc : videoPick.host}',
+              displayType: SmartToastType.normal,
+              displayTime: const Duration(seconds: 3),
+            );
+          }
+        } else if (CrossIspIpv6.showToast) {
+          SmartDialog.showToast(
+            '全部候选 CDN 均为跨网 IPv6（${CrossIspIpv6.describePrefix(videoPick.blockedPrefix)}），已兜底保留原线路',
+            displayType: SmartToastType.normal,
+            displayTime: const Duration(seconds: 3),
+          );
+        }
+      } else if (currentAudio != null && audioUrl?.isNotEmpty == true) {
+        final vHost = videoUrl == null ? null : CrossIspIpv6.extractHost(videoUrl!);
+        final aHost = CrossIspIpv6.extractHost(audioUrl!);
+        if (VideoUtils.disableAudioCDN || vHost == null || aHost != vHost) {
+          final audioPick = await CrossIspIpv6.pickCandidate(
+            currentAudio.playUrls,
+            cdnPriority: _cdnPriority,
+            startCdnIndex: _cdnIndex,
+            hostCache: hostCache,
+            isAudio: true,
+          );
+          if (audioPick != null && audioPick.url != null) {
+            audioUrl = audioPick.url;
+            if (audioPick.blockedPrefix != 0 && CrossIspIpv6.showToast) {
+              SmartDialog.showToast(
+                '音频已拦截跨网 IPv6（${CrossIspIpv6.describePrefix(audioPick.blockedPrefix)}），切换至 ${audioPick.switchedCdn ? audioPick.cdn.desc : audioPick.host}',
+                displayType: SmartToastType.normal,
+                displayTime: const Duration(seconds: 3),
+              );
+            }
+          }
+        }
+      }
+    } else if (data.durl != null && data.durl!.length == 1) {
+      final pick = await CrossIspIpv6.pickCandidate(
+        data.durl!.single.playUrls,
+        cdnPriority: _cdnPriority,
+        startCdnIndex: _cdnIndex,
+        hostCache: hostCache,
+      );
+      if (pick != null) {
+        if (pick.url case final pickedUrl?) {
+          videoUrl = pickedUrl;
+          if (pick.switchedCdn) _cdnIndex = pick.cdnIndex;
+          if (pick.blockedPrefix != 0 && CrossIspIpv6.showToast) {
+            SmartDialog.showToast(
+              '已拦截跨网 IPv6（${CrossIspIpv6.describePrefix(pick.blockedPrefix)}），切换至 ${pick.switchedCdn ? pick.cdn.desc : pick.host}',
+              displayType: SmartToastType.normal,
+              displayTime: const Duration(seconds: 3),
+            );
+          }
+        } else if (CrossIspIpv6.showToast) {
+          SmartDialog.showToast(
+            '全部候选 CDN 均为跨网 IPv6（${CrossIspIpv6.describePrefix(pick.blockedPrefix)}），已兜底保留原线路',
+            displayType: SmartToastType.normal,
+            displayTime: const Duration(seconds: 3),
+          );
+        }
+      }
+    }
+    for (final entry in hostCache.entries) {
+      if (entry.value != 0) _sessionBlockedHosts[entry.key] = entry.value;
+    }
+  }
+
   Future<void> playerInit({
     bool? autoplay,
     AutoFullscreenMode autoFullScreen = .off,
   }) async {
     plPlayerController.onNetworkPolicyChanged = _onNetworkPolicyChanged;
     plPlayerController.onCdnFallback = _fallbackCdn;
+    if (!isFileSource && CrossIspIpv6.isActiveNow()) {
+      final initCid = cid.value;
+      await _applyCrossIspIpv6Guard();
+      if (isClosed || cid.value != initCid) return;
+    }
     Duration? seek = defaultST ?? playedTime;
     if (seek == .zero) seek = null;
     seek ??= getFirstSegment();
