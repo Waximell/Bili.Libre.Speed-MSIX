@@ -592,7 +592,7 @@ jobs:
           set -euo pipefail
           [ -n "$FULL" ] || FULL="$TAG"
           cat > notes.md <<'EOF'
-          此分发随上游 Canary 编译，为 @VERSION@
+          此分发随上游 dev 编译，为 @VERSION@
 
           本仓库额外接入了 SMTC，因此相对上游不再支持 Windows10 以前的 Windows。
 
