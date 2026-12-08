@@ -594,7 +594,7 @@ jobs:
           cat > notes.md <<'EOF'
           此分发随上游 dev 编译，为 @VERSION@
 
-          本仓库额外接入了 SMTC，因此相对上游不再支持 Windows10 以前的 Windows。
+          本仓库未对项目源码做调整，仅添加并运行了便携包与 MSIX 的 workflow
 
           经初步测试与上游行为未发现偏离
 
