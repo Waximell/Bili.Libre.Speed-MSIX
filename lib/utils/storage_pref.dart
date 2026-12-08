@@ -1812,6 +1812,9 @@ abstract final class Pref {
   static bool get pauseOnMinimize =>
       _setting.get(SettingBoxKey.pauseOnMinimize, defaultValue: false);
 
+  static bool get enableWindowsSmtc =>
+      _setting.get(SettingBoxKey.enableWindowsSmtc, defaultValue: true);
+
   static bool get showWindowTitleBar =>
       _setting.get(SettingBoxKey.showWindowTitleBar, defaultValue: true);
 
@@ -1938,6 +1941,15 @@ abstract final class Pref {
   static int get foldDepth =>
       _setting.get(SettingBoxKey.foldDepth, defaultValue: 0);
 
+  static bool get autoReplyTree =>
+      _setting.get(SettingBoxKey.autoReplyTree, defaultValue: false);
+
+  static int get autoReplyTreeMin =>
+      _setting.get(SettingBoxKey.autoReplyTreeMin, defaultValue: 10);
+
+  static int get autoReplyTreeMax =>
+      _setting.get(SettingBoxKey.autoReplyTreeMax, defaultValue: 40);
+
   static bool get avoidCrossIspIpv6Enable =>
       _setting.get(SettingBoxKey.avoidCrossIspIpv6Enable, defaultValue: true);
 
@@ -1956,6 +1968,56 @@ abstract final class Pref {
   static bool get avoidCrossIspIpv6Strict =>
       _setting.get(SettingBoxKey.avoidCrossIspIpv6Strict, defaultValue: false);
 
-  static bool get avoidCrossIspIpv6Toast =>
-      _setting.get(SettingBoxKey.avoidCrossIspIpv6Toast, defaultValue: true);
+  static int get avoidCrossIspIpv6ToastMode =>
+      _setting.get(SettingBoxKey.avoidCrossIspIpv6ToastMode, defaultValue: 1);
+
+  static int get avoidCrossIspIpv6ProbeSchedule => _setting.get(
+    SettingBoxKey.avoidCrossIspIpv6ProbeSchedule,
+    defaultValue: 2,
+  );
+
+  static bool get nodeGuardBlockPcdnDomain =>
+      _setting.get(SettingBoxKey.nodeGuardBlockPcdnDomain, defaultValue: true);
+
+  static bool get nodeGuardBlockNonStdPort =>
+      _setting.get(SettingBoxKey.nodeGuardBlockNonStdPort, defaultValue: true);
+
+  static bool get nodeGuardBlockIpHost =>
+      _setting.get(SettingBoxKey.nodeGuardBlockIpHost, defaultValue: true);
+
+  static bool get nodeGuardBlockMinorIsp =>
+      _setting.get(SettingBoxKey.nodeGuardBlockMinorIsp, defaultValue: false);
+
+  static bool get nodeGuardStaticFollowTime => _setting.get(
+    SettingBoxKey.nodeGuardStaticFollowTime,
+    defaultValue: false,
+  );
+
+  static int get nodeGuardProbeSchedule =>
+      _setting.get(SettingBoxKey.nodeGuardProbeSchedule, defaultValue: 2);
+
+  static bool get nodeGuardProbeUseRedirect => _setting.get(
+    SettingBoxKey.nodeGuardProbeUseRedirect,
+    defaultValue: false,
+  );
+
+  static bool get nodeGuardProbeTimeoutBlock => _setting.get(
+    SettingBoxKey.nodeGuardProbeTimeoutBlock,
+    defaultValue: true,
+  );
+
+  static bool get nodeGuardDirectHostCache => _setting.get(
+    SettingBoxKey.nodeGuardDirectHostCache,
+    defaultValue: true,
+  );
+
+  static bool get nodeGuardCacheAudit => _setting.get(
+    SettingBoxKey.nodeGuardCacheAudit,
+    defaultValue: false,
+  );
+
+  static int get nodeGuardToastMode => _setting.get(
+    SettingBoxKey.nodeGuardToastMode,
+    defaultValue: PlatformUtils.isMobile ? 1 : 2,
+  );
 }

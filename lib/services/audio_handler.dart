@@ -17,6 +17,7 @@ import 'package:PiliBro/plugin/pl_player/models/play_status.dart';
 import 'package:PiliBro/services/playback_stats_service.dart';
 import 'package:PiliBro/utils/android/bindings.g.dart';
 import 'package:PiliBro/utils/extension/string_ext.dart';
+import 'package:PiliBro/utils/image_utils.dart';
 import 'package:PiliBro/utils/path_utils.dart';
 import 'package:PiliBro/utils/storage_pref.dart';
 import 'package:audio_service/audio_service.dart';
@@ -272,11 +273,12 @@ class VideoPlayerServiceHandler extends BaseAudioHandler with SeekHandler {
     // }
     if (data == null) return;
 
-    // 系统媒体浮层（SMTC）由 Windows 自己解码，WebP 要额外的系统扩展，
-    // 所以这里给原图地址，不走 CDN 的 @xxx.webp 缩略图改写
     Uri? getUri(String? cover) {
-      final url = cover.http2https;
-      return url.isEmpty ? null : Uri.parse(url);
+      if (Platform.isWindows) {
+        final url = cover.http2https;
+        return url.isEmpty ? null : Uri.parse(url);
+      }
+      return Uri.parse(ImageUtils.safeThumbnailUrl(cover));
     }
 
     final id = '$cid$herotag';

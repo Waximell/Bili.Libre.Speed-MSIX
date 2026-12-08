@@ -31,6 +31,7 @@ abstract final class SettingBoxKey {
       liveBufferSize = 'liveBufferSize',
       liveBufferSec = 'liveBufferSec',
       hardwareDecoding = 'hardwareDecoding',
+      hardwareDecodingBackup = 'hardwareDecodingBackup',
       videoSync = 'videoSync',
       autosync = 'autosync',
       operatingRateFromSpeed = 'operatingRateFromSpeed',
@@ -354,6 +355,7 @@ abstract final class SettingBoxKey {
       showWindowTitleBar = 'showWindowTitleBar',
       desktopVolume = 'desktopVolume',
       showTrayIcon = 'showTrayIcon',
+      enableWindowsSmtc = 'enableWindowsSmtc',
       uiScale = 'uiScale';
 
   static const String subtitlePreference = 'subtitlePreference',
@@ -449,13 +451,28 @@ abstract final class SettingBoxKey {
       saveReply = 'saveReply',
       appFont = 'appFont',
       foldDepth = 'foldDepth',
+      autoReplyTree = 'autoReplyTree',
+      autoReplyTreeMin = 'autoReplyTreeMin',
+      autoReplyTreeMax = 'autoReplyTreeMax',
       avoidCrossIspIpv6Enable = 'avoidCrossIspIpv6Enable',
       avoidCrossIspIpv6Mode = 'avoidCrossIspIpv6Mode',
       avoidCrossIspIpv6Matrix = 'avoidCrossIspIpv6Matrix',
       avoidCrossIspIpv6Start = 'avoidCrossIspIpv6Start',
       avoidCrossIspIpv6End = 'avoidCrossIspIpv6End',
       avoidCrossIspIpv6Strict = 'avoidCrossIspIpv6Strict',
-      avoidCrossIspIpv6Toast = 'avoidCrossIspIpv6Toast';
+      avoidCrossIspIpv6ToastMode = 'avoidCrossIspIpv6ToastMode',
+      avoidCrossIspIpv6ProbeSchedule = 'avoidCrossIspIpv6ProbeSchedule',
+      nodeGuardBlockPcdnDomain = 'nodeGuardBlockPcdnDomain',
+      nodeGuardBlockNonStdPort = 'nodeGuardBlockNonStdPort',
+      nodeGuardBlockIpHost = 'nodeGuardBlockIpHost',
+      nodeGuardBlockMinorIsp = 'nodeGuardBlockMinorIsp',
+      nodeGuardStaticFollowTime = 'nodeGuardStaticFollowTime',
+      nodeGuardProbeSchedule = 'nodeGuardProbeSchedule',
+      nodeGuardProbeUseRedirect = 'nodeGuardProbeUseRedirect',
+      nodeGuardProbeTimeoutBlock = 'nodeGuardProbeTimeoutBlock',
+      nodeGuardDirectHostCache = 'nodeGuardDirectHostCache',
+      nodeGuardCacheAudit = 'nodeGuardCacheAudit',
+      nodeGuardToastMode = 'nodeGuardToastMode';
 }
 
 abstract final class LocalCacheKey {

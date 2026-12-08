@@ -45,10 +45,8 @@ function(APPLY_STANDARD_SETTINGS TARGET)
   target_compile_definitions(${TARGET} PRIVATE "$<$<CONFIG:Debug>:_DEBUG>")
 endfunction()
 
-add_compile_options(/utf-8)
+add_compile_options(/utf-8 /MP)
 
-# audio_service_win 的 C++/WinRT 头会拉进 <experimental/coroutine>，MSVC 14.52（VS 18）
-# 起把它的弃用警告升级成硬错误；官方给的开关就是定义这个宏。只影响编译期告警，不改行为。
 add_compile_definitions(_SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS)
 
 # Flutter library and tool build rules.
@@ -62,6 +60,11 @@ add_subdirectory("runner")
 # Generated plugin build rules, which manage building the plugins and adding
 # them to the application.
 include(flutter/generated_plugins.cmake)
+
+if(TARGET audio_service_win_plugin)
+  target_link_libraries(${BINARY_NAME} PRIVATE delayimp.lib)
+  target_link_options(${BINARY_NAME} PRIVATE "/DELAYLOAD:audio_service_win_plugin.dll")
+endif()
 
 
 # === Installation ===

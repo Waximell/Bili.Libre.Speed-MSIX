@@ -1,9 +1,9 @@
 import 'dart:async';
-import 'dart:io' show Platform;
 import 'dart:math' show min;
 import 'dart:ui';
 
 import 'package:PiliBro/common/style.dart';
+import 'package:PiliBro/common/widgets/custom_toast.dart';
 import 'package:PiliBro/common/widgets/pair.dart';
 import 'package:PiliBro/common/widgets/progress_bar/segment_progress_bar.dart';
 import 'package:PiliBro/common/widgets/scaffold/mini_scaffold.dart';
@@ -34,7 +34,6 @@ import 'package:PiliBro/models_new/media_list/media_list.dart';
 import 'package:PiliBro/models_new/pgc/pgc_info_model/result.dart';
 import 'package:PiliBro/models_new/video/video_detail/data.dart';
 import 'package:PiliBro/models_new/video/video_detail/episode.dart' as ugc;
-import 'package:PiliBro/models_new/video/video_detail/page.dart';
 import 'package:PiliBro/models_new/video/video_pbp/data.dart';
 import 'package:PiliBro/models_new/video/video_play_info/subtitle.dart';
 import 'package:PiliBro/models_new/video/video_stein_edgeinfo/data.dart';
@@ -62,7 +61,6 @@ import 'package:PiliBro/services/playback_stats_service.dart';
 import 'package:PiliBro/services/rcmd_report.dart';
 import 'package:PiliBro/utils/accounts.dart';
 import 'package:PiliBro/utils/audio_first_mode.dart';
-import 'package:PiliBro/utils/connectivity_utils.dart';
 import 'package:PiliBro/utils/cross_isp_ipv6.dart';
 import 'package:PiliBro/utils/extension/context_ext.dart';
 import 'package:PiliBro/utils/extension/iterable_ext.dart';
@@ -862,7 +860,7 @@ class VideoDetailController extends GetxController
     } else if (data.durl case final durl?) {
       _selectLegacyStreams(durl);
     }
-    SmartDialog.showToast('本次播放已锁定：${cdn.desc}');
+    showCdnSwitchToast('本次播放已锁定：${cdn.desc}');
     await playerInit(autoplay: wasPlaying);
   }
 
@@ -903,8 +901,9 @@ class VideoDetailController extends GetxController
       } else {
         _selectLegacyStreams(data.durl!);
       }
-      SmartDialog.showToast(
+      showCdnSwitchToast(
         'CDN 无法连接，已从 ${previous.desc} 回退到 ${_currentCdn.desc}',
+        style: CdnToastStyle.error,
         displayTime: const Duration(seconds: 4),
       );
       // The player's error handler throttles on this tag for 10 s; without
@@ -992,12 +991,6 @@ class VideoDetailController extends GetxController
     }
     final hostCache = Map<String, int>.of(_sessionBlockedHosts);
     if (data.dash != null) {
-      final videoPick = await CrossIspIpv6.pickCandidate(
-        firstVideo.playUrls,
-        cdnPriority: _cdnPriority,
-        startCdnIndex: _cdnIndex,
-        hostCache: hostCache,
-      );
       final audioList = data.dash?.audio;
       AudioItem? currentAudio;
       if (audioList != null && audioList.isNotEmpty) {
@@ -1008,14 +1001,53 @@ class VideoDetailController extends GetxController
                 orElse: () => audioList.first,
               );
       }
+      final vHost = videoUrl == null
+          ? null
+          : CrossIspIpv6.extractHost(videoUrl!);
+      final aHost = audioUrl == null
+          ? null
+          : CrossIspIpv6.extractHost(audioUrl!);
+      final parallelAudio =
+          currentAudio != null &&
+          audioUrl?.isNotEmpty == true &&
+          (VideoUtils.disableAudioCDN || vHost == null || aHost != vHost);
+
+      final videoFuture = CrossIspIpv6.pickCandidate(
+        firstVideo.playUrls,
+        cdnPriority: _cdnPriority,
+        startCdnIndex: _cdnIndex,
+        hostCache: hostCache,
+      );
+      final CrossIspPickResult? videoPick;
+      CrossIspPickResult? audioPick;
+      if (parallelAudio) {
+        (videoPick, audioPick) = await (
+          videoFuture,
+          CrossIspIpv6.pickCandidate(
+            currentAudio.playUrls,
+            cdnPriority: _cdnPriority,
+            startCdnIndex: _cdnIndex,
+            hostCache: hostCache,
+            isAudio: true,
+          ),
+        ).wait;
+      } else {
+        videoPick = await videoFuture;
+      }
+
       if (videoPick != null) {
         if (videoPick.url case final pickedUrl?) {
           videoUrl = pickedUrl;
           if (videoPick.switchedCdn) _cdnIndex = videoPick.cdnIndex;
           if (currentAudio != null) {
-            if (VideoUtils.disableAudioCDN ||
-                (!videoPick.switchedCdn && videoPick.blockedPrefix != 0)) {
-              final audioPick = await CrossIspIpv6.pickCandidate(
+            if (parallelAudio) {
+              if (audioPick?.url case final pickedAudio?) {
+                audioUrl = pickedAudio;
+              } else if (videoPick.switchedCdn && !VideoUtils.disableAudioCDN) {
+                audioUrl = _getCdnUrl(currentAudio.playUrls, isAudio: true);
+              }
+            } else if (!videoPick.switchedCdn && videoPick.blockedPrefix != 0) {
+              audioPick = await CrossIspIpv6.pickCandidate(
                 currentAudio.playUrls,
                 cdnPriority: _cdnPriority,
                 startCdnIndex: _cdnIndex,
@@ -1029,41 +1061,27 @@ class VideoDetailController extends GetxController
               audioUrl = _getCdnUrl(currentAudio.playUrls, isAudio: true);
             }
           }
-          if (videoPick.blockedPrefix != 0 && CrossIspIpv6.showToast) {
-            SmartDialog.showToast(
-              '已拦截跨网 IPv6（${CrossIspIpv6.describePrefix(videoPick.blockedPrefix)}），切换至 ${videoPick.switchedCdn ? videoPick.cdn.desc : videoPick.host}',
-              displayType: SmartToastType.normal,
-              displayTime: const Duration(seconds: 3),
+          if (CrossIspIpv6.shouldToast(videoPick.blockedPrefix)) {
+            showCdnSwitchToast(
+              '已拦截${CrossIspIpv6.describeReason(videoPick.blockedPrefix)}，切换至 ${videoPick.switchedCdn ? videoPick.cdn.desc : CrossIspIpv6.describeHost(videoPick.host)}',
             );
           }
-        } else if (CrossIspIpv6.showToast) {
-          SmartDialog.showToast(
-            '全部候选 CDN 均为跨网 IPv6（${CrossIspIpv6.describePrefix(videoPick.blockedPrefix)}），已兜底保留原线路',
-            displayType: SmartToastType.normal,
-            displayTime: const Duration(seconds: 3),
+        } else if (CrossIspIpv6.shouldToast(
+          videoPick.blockedPrefix,
+          isFallback: true,
+        )) {
+          showCdnSwitchToast(
+            '全部候选线路均命中${CrossIspIpv6.describeReason(videoPick.blockedPrefix)}，已兜底保留原线路',
+            style: CdnToastStyle.fallback,
           );
         }
-      } else if (currentAudio != null && audioUrl?.isNotEmpty == true) {
-        final vHost = videoUrl == null ? null : CrossIspIpv6.extractHost(videoUrl!);
-        final aHost = CrossIspIpv6.extractHost(audioUrl!);
-        if (VideoUtils.disableAudioCDN || vHost == null || aHost != vHost) {
-          final audioPick = await CrossIspIpv6.pickCandidate(
-            currentAudio.playUrls,
-            cdnPriority: _cdnPriority,
-            startCdnIndex: _cdnIndex,
-            hostCache: hostCache,
-            isAudio: true,
+      } else if (audioPick != null && audioPick.url != null) {
+        audioUrl = audioPick.url;
+        if (CrossIspIpv6.shouldToast(audioPick.blockedPrefix)) {
+          showCdnSwitchToast(
+            '音频已拦截${CrossIspIpv6.describeReason(audioPick.blockedPrefix)}，切换至 ${audioPick.switchedCdn ? audioPick.cdn.desc : CrossIspIpv6.describeHost(audioPick.host)}',
+            style: CdnToastStyle.audio,
           );
-          if (audioPick != null && audioPick.url != null) {
-            audioUrl = audioPick.url;
-            if (audioPick.blockedPrefix != 0 && CrossIspIpv6.showToast) {
-              SmartDialog.showToast(
-                '音频已拦截跨网 IPv6（${CrossIspIpv6.describePrefix(audioPick.blockedPrefix)}），切换至 ${audioPick.switchedCdn ? audioPick.cdn.desc : audioPick.host}',
-                displayType: SmartToastType.normal,
-                displayTime: const Duration(seconds: 3),
-              );
-            }
-          }
         }
       }
     } else if (data.durl != null && data.durl!.length == 1) {
@@ -1077,18 +1095,18 @@ class VideoDetailController extends GetxController
         if (pick.url case final pickedUrl?) {
           videoUrl = pickedUrl;
           if (pick.switchedCdn) _cdnIndex = pick.cdnIndex;
-          if (pick.blockedPrefix != 0 && CrossIspIpv6.showToast) {
-            SmartDialog.showToast(
-              '已拦截跨网 IPv6（${CrossIspIpv6.describePrefix(pick.blockedPrefix)}），切换至 ${pick.switchedCdn ? pick.cdn.desc : pick.host}',
-              displayType: SmartToastType.normal,
-              displayTime: const Duration(seconds: 3),
+          if (CrossIspIpv6.shouldToast(pick.blockedPrefix)) {
+            showCdnSwitchToast(
+              '已拦截${CrossIspIpv6.describeReason(pick.blockedPrefix)}，切换至 ${pick.switchedCdn ? pick.cdn.desc : CrossIspIpv6.describeHost(pick.host)}',
             );
           }
-        } else if (CrossIspIpv6.showToast) {
-          SmartDialog.showToast(
-            '全部候选 CDN 均为跨网 IPv6（${CrossIspIpv6.describePrefix(pick.blockedPrefix)}），已兜底保留原线路',
-            displayType: SmartToastType.normal,
-            displayTime: const Duration(seconds: 3),
+        } else if (CrossIspIpv6.shouldToast(
+          pick.blockedPrefix,
+          isFallback: true,
+        )) {
+          showCdnSwitchToast(
+            '全部候选线路均命中${CrossIspIpv6.describeReason(pick.blockedPrefix)}，已兜底保留原线路',
+            style: CdnToastStyle.fallback,
           );
         }
       }
@@ -1104,7 +1122,7 @@ class VideoDetailController extends GetxController
   }) async {
     plPlayerController.onNetworkPolicyChanged = _onNetworkPolicyChanged;
     plPlayerController.onCdnFallback = _fallbackCdn;
-    if (!isFileSource && CrossIspIpv6.isActiveNow()) {
+    if (!isFileSource && CrossIspIpv6.active) {
       final initCid = cid.value;
       await _applyCrossIspIpv6Guard();
       if (isClosed || cid.value != initCid) return;
@@ -1425,11 +1443,11 @@ class VideoDetailController extends GetxController
       AudioItem? audio192;
       var hasHigherAudio = false;
       for (final audio in audioList) {
-        final id = audio.id!;
+        final id = audio.id;
         if (id == cacheAudioQa) exactAudio = audio;
         if (id > cacheAudioQa) hasHigherAudio = true;
         if (id <= cacheAudioQa &&
-            (highestEligibleAudio == null || id > highestEligibleAudio.id!)) {
+            (highestEligibleAudio == null || id > highestEligibleAudio.id)) {
           highestEligibleAudio = audio;
         }
         if (id == AudioQuality.k192.code) audio192 = audio;
@@ -1439,7 +1457,7 @@ class VideoDetailController extends GetxController
           (hasHigherAudio ? audio192 : highestEligibleAudio) ??
           audioList.first;
       audioUrl = _getCdnUrl(firstAudio.playUrls, isAudio: true);
-      if (firstAudio.id case final int id?) {
+      if (firstAudio.id case final int id) {
         currentAudioQa = AudioQuality.fromCode(id);
       }
     } else {
@@ -1657,8 +1675,12 @@ class VideoDetailController extends GetxController
       return;
     }
 
+    final reqCid = cid.value;
+    if (index - 1 >= subtitles.length) return;
+    final sub = subtitles[index - 1];
+
     Future<void> setSub(({bool isData, String id}) subtitle) async {
-      final sub = subtitles[index - 1];
+      if (isClosed || cid.value != reqCid) return;
 
       String subUri = subtitle.id;
       if (subtitle.isData) {
@@ -1667,6 +1689,7 @@ class VideoDetailController extends GetxController
       await plPlayerController.videoPlayerController?.setSubtitleTrack(
         SubtitleTrack(subUri, sub.lanDoc, sub.lan, uri: true),
       );
+      if (isClosed || cid.value != reqCid) return;
       vttSubtitlesIndex.value = index;
       PlaybackStatsService.samplePosition(
         plPlayerController.videoPlayerController?.state.position ??
@@ -1679,10 +1702,10 @@ class VideoDetailController extends GetxController
 
     var subtitle = vttSubtitles[index - 1];
     if (subtitle == null) {
-      final result = await VideoHttp.getSubtitles(
-        subtitles[index - 1].subtitleUrl!,
-      );
-      if (!isClosed && result != null) {
+      final subUrl = sub.subtitleUrl;
+      if (subUrl == null) return;
+      final result = await VideoHttp.getSubtitles(subUrl);
+      if (!isClosed && cid.value == reqCid && result != null) {
         subtitle = (isData: true, id: result);
         vttSubtitles[index - 1] = subtitle;
       } else {

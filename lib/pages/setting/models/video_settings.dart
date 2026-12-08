@@ -24,8 +24,8 @@ import 'package:material_ui/material_ui.dart';
 
 List<SettingsModel> get videoSettings => [
   const SwitchModel(
-    title: '开启专用硬件加速解码',
-    subtitle: '以较低功耗播放视频，若无增益请关闭',
+    title: '硬件渲染输出（GPU 纹理）',
+    subtitle: '默认开启，以低功耗原分辨率输出画面；关闭将退回 CPU 软渲染且直通硬解不可用，仅在画面异常时关闭',
     leading: Icon(Icons.flash_on_outlined),
     setKey: SettingBoxKey.enableHA,
     defaultVal: true,
@@ -93,8 +93,34 @@ List<SettingsModel> get videoSettings => [
     onChanged: (value) => VideoUtils.disableAudioCDN = value,
   ),
   NormalModel(
-    title: '回避跨网IPv6',
-    subtitle: '按CDN顺序逐个拦截跨运营商的/16，缓解网间结算带来的卡顿',
+    title: '拦截 PCDN / 异常节点',
+    subtitle: '拦截 MCDN/PCDN 域名、非标准端口、纯 IP 节点及 302 跳转隐藏节点',
+    leading: ClipRRect(
+      borderRadius: BorderRadius.circular(6),
+      child: Image.asset(
+        kGreenPAsset,
+        width: 24,
+        height: 24,
+        cacheWidth: 72,
+      ),
+    ),
+    getTrailing: (theme) => Text(
+      CrossIspIpv6.hasPcdnGuardEnabled ? '已开启' : '已关闭',
+      style: TextStyle(
+        fontSize: 13,
+        color: CrossIspIpv6.hasPcdnGuardEnabled
+            ? theme.colorScheme.primary
+            : theme.colorScheme.outline,
+      ),
+    ),
+    onTap: (context, setState) async {
+      await showPcdnGuardDialog();
+      setState();
+    },
+  ),
+  NormalModel(
+    title: '回避跨网 IPv6',
+    subtitle: '按 CDN 顺序逐个拦截跨运营商的 /16，缓解网间结算带来的卡顿',
     leading: Icon(switch (CrossIspIpv6.cachedLocalPrefix) {
       CrossIspIpv6.prefixCu => MdiIcons.numeric6BoxOutline,
       CrossIspIpv6.prefixCm => MdiIcons.numeric6CircleOutline,
@@ -103,10 +129,10 @@ List<SettingsModel> get videoSettings => [
       _ => MdiIcons.ipNetworkOutline,
     }),
     getTrailing: (theme) => Text(
-      Pref.avoidCrossIspIpv6Enable ? '已开启' : '已关闭',
+      CrossIspIpv6.enabled ? '已开启' : '已关闭',
       style: TextStyle(
         fontSize: 13,
-        color: Pref.avoidCrossIspIpv6Enable
+        color: CrossIspIpv6.enabled
             ? theme.colorScheme.primary
             : theme.colorScheme.outline,
       ),
@@ -265,6 +291,43 @@ List<SettingsModel> get videoSettings => [
         '当前：${Pref.muteAboveSpeed == 0 ? '不静音' : '${_speedText(Pref.muteAboveSpeed)} 倍'}（--af=$af）',
     },
     onTap: _showMuteAboveSpeedDialog,
+  ),
+  NormalModel(
+    title: '强制纯 CPU 软解',
+    leading: const Icon(Icons.developer_board_outlined),
+    getSubtitle: () => Pref.hardwareDecoding == HwDecType.no.hwdec
+        ? '已开启（--hwdec=no），再次点击还原原硬解列表'
+        : '已关闭（使用下方硬解模式列表）；开启时会备份原列表并临时改为 no',
+    getTrailing: (_) => IgnorePointer(
+      child: Switch(
+        value: Pref.hardwareDecoding == HwDecType.no.hwdec,
+        onChanged: (_) {},
+      ),
+    ),
+    onTap: (_, setState) async {
+      final current = Pref.hardwareDecoding;
+      if (current == HwDecType.no.hwdec) {
+        final backup = GStorage.setting.get(
+          SettingBoxKey.hardwareDecodingBackup,
+        );
+        await GStorage.setting.put(
+          SettingBoxKey.hardwareDecoding,
+          backup is String && backup.isNotEmpty && backup != HwDecType.no.hwdec
+              ? backup
+              : HwDecType.kHwdec,
+        );
+      } else {
+        await GStorage.setting.put(
+          SettingBoxKey.hardwareDecodingBackup,
+          current,
+        );
+        await GStorage.setting.put(
+          SettingBoxKey.hardwareDecoding,
+          HwDecType.no.hwdec,
+        );
+      }
+      setState();
+    },
   ),
   NormalModel(
     title: '硬解模式',
