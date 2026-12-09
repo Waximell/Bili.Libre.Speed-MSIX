@@ -156,10 +156,20 @@ abstract final class BrotherDiagnosticsCompiler {
             listeners |= BrotherDiagnosticListener.appGravity;
           }
         }
+        if (mode == BrotherRuntimeMode.proposedSystem) {
+          if (candidate.gravityFollowSystemLock && !plan.systemAutoRotate) {
+            notes.add('${mode.desc}：系统旋转锁定已开启，改为锁定当前方向');
+          } else if (!_supportsProposedRotation) {
+            notes.add('${mode.desc}：系统低于 API 34，无法接收系统建议方向');
+          } else {
+            listeners |= BrotherDiagnosticListener.proposedSystem;
+          }
+        }
         if (!appPhase &&
             candidate.runtimeActivation ==
                 BrotherRuntimeActivation.afterSourceChange &&
             mode != BrotherRuntimeMode.appGravity &&
+            mode != BrotherRuntimeMode.proposedSystem &&
             mode != BrotherRuntimeMode.inheritRequest &&
             mode != BrotherRuntimeMode.locked) {
           if (!_supportsProposedRotation) {
@@ -205,7 +215,15 @@ abstract final class BrotherDiagnosticsCompiler {
           if (!interpreted.enabled) continue;
           latchListening = true;
           final target = interpreted.targetPhase;
-          if (target.runtimeMode != BrotherRuntimeMode.appGravity &&
+          if (target.runtimeMode == BrotherRuntimeMode.proposedSystem) {
+            if (!target.gravityFollowSystemLock || plan.systemAutoRotate) {
+              if (_supportsProposedRotation) {
+                listeners |= BrotherDiagnosticListener.proposedSystem;
+              } else {
+                notes.add('${target.runtimeMode.desc}：系统低于 API 34，无法接收系统建议方向');
+              }
+            }
+          } else if (target.runtimeMode != BrotherRuntimeMode.appGravity &&
               OrientationPolicy.brotherRuntimeNeedsGuard(target, mask)) {
             listeners |= BrotherDiagnosticListener.metrics;
           }

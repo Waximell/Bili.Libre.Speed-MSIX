@@ -26,11 +26,13 @@ import android.graphics.drawable.Icon;
 import android.media.session.PlaybackState;
 import android.net.Uri;
 import android.net.ConnectivityManager;
+import android.net.LinkAddress;
 import android.net.LinkProperties;
 import android.net.Network;
 import android.net.RouteInfo;
 import android.net.NetworkCapabilities;
 import java.net.Inet4Address;
+import java.net.Inet6Address;
 import java.net.InetAddress;
 import android.net.wifi.WifiInfo;
 import android.net.wifi.WifiManager;
@@ -98,6 +100,7 @@ public final class AndroidHelper {
         int rssi = -127;
         int signalLevel = -1;
         int cellularDbm = Integer.MAX_VALUE;
+        int networkType = -1;
         if (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) {
             WifiManager wifiManager = context.getSystemService(WifiManager.class);
             WifiInfo wifiInfo = wifiManager == null ? null : wifiManager.getConnectionInfo();
@@ -108,35 +111,40 @@ public final class AndroidHelper {
                     signalLevel = WifiManager.calculateSignalLevel(rssi, 5);
                 }
             }
-        } else if (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)
-                && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            try {
-                TelephonyManager telephonyManager = context.getSystemService(TelephonyManager.class);
-                int defaultDataSubId = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N
-                        ? SubscriptionManager.getDefaultDataSubscriptionId()
-                        : SubscriptionManager.INVALID_SUBSCRIPTION_ID;
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N
-                        && telephonyManager != null
-                        && SubscriptionManager.isValidSubscriptionId(defaultDataSubId)) {
+        } else if (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) {
+            TelephonyManager telephonyManager = context.getSystemService(TelephonyManager.class);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && telephonyManager != null) {
+                int defaultDataSubId = SubscriptionManager.getDefaultDataSubscriptionId();
+                if (SubscriptionManager.isValidSubscriptionId(defaultDataSubId)) {
                     telephonyManager = telephonyManager.createForSubscriptionId(defaultDataSubId);
                 }
-                SignalStrength strength = telephonyManager == null ? null : telephonyManager.getSignalStrength();
-                if (strength != null) {
-                    signalLevel = strength.getLevel();
-                    int bestLevel = -1;
-                    for (CellSignalStrength cell : strength.getCellSignalStrengths()) {
-                        int dbm = cell.getDbm();
-                        int level = cell.getLevel();
-                        if (dbm == Integer.MAX_VALUE || dbm >= 0 || dbm < -200) {
-                            continue;
+            }
+            if (telephonyManager != null) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    try {
+                        SignalStrength strength = telephonyManager.getSignalStrength();
+                        if (strength != null) {
+                            signalLevel = strength.getLevel();
+                            int bestLevel = -1;
+                            for (CellSignalStrength cell : strength.getCellSignalStrengths()) {
+                                int dbm = cell.getDbm();
+                                int level = cell.getLevel();
+                                if (dbm == Integer.MAX_VALUE || dbm >= 0 || dbm < -200) {
+                                    continue;
+                                }
+                                if (level > bestLevel || (level == bestLevel && (cellularDbm == Integer.MAX_VALUE || dbm > cellularDbm))) {
+                                    bestLevel = level;
+                                    cellularDbm = dbm;
+                                }
+                            }
                         }
-                        if (level > bestLevel || (level == bestLevel && (cellularDbm == Integer.MAX_VALUE || dbm > cellularDbm))) {
-                            bestLevel = level;
-                            cellularDbm = dbm;
-                        }
+                    } catch (SecurityException | UnsupportedOperationException ignored) {
                     }
                 }
-            } catch (SecurityException | UnsupportedOperationException ignored) {
+                try {
+                    networkType = telephonyManager.getDataNetworkType();
+                } catch (SecurityException ignored) {
+                }
             }
         }
 
@@ -158,43 +166,20 @@ public final class AndroidHelper {
         if (capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) {
             flags |= 32;
         }
-        boolean appVpn = capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN);
-        if (appVpn) {
+        if (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) {
             flags |= 64;
-        }
-        boolean systemVpn = appVpn;
-        if (!systemVpn) {
-            for (Network network : connectivityManager.getAllNetworks()) {
-                NetworkCapabilities nc = connectivityManager.getNetworkCapabilities(network);
-                if (nc != null && nc.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) {
-                    systemVpn = true;
-                    break;
-                }
-            }
-        }
-        if (systemVpn) {
-            flags |= 256;
         }
         if (!capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_ROAMING)) {
             flags |= 128;
         }
-        int networkType = -1;
+        if (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) {
+            flags |= 512;
+        }
+        if (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)) {
+            flags |= 1024;
+        }
         if (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) {
-            try {
-                TelephonyManager telephonyManager = context.getSystemService(TelephonyManager.class);
-                int defaultDataSubId = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N
-                        ? SubscriptionManager.getDefaultDataSubscriptionId()
-                        : SubscriptionManager.INVALID_SUBSCRIPTION_ID;
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N
-                        && telephonyManager != null
-                        && SubscriptionManager.isValidSubscriptionId(defaultDataSubId)) {
-                    telephonyManager = telephonyManager.createForSubscriptionId(defaultDataSubId);
-                }
-                if (telephonyManager != null) {
-                    networkType = telephonyManager.getDataNetworkType();
-                }
-            } catch (SecurityException ignored) {
-            }
+            flags |= 2048;
         }
         return new int[]{
                 linkSpeed,
@@ -206,6 +191,75 @@ public final class AndroidHelper {
                 networkType,
                 cellularDbm
         };
+    }
+
+    public static int vpnFlags() {
+        ConnectivityManager cm = getContext().getSystemService(ConnectivityManager.class);
+        if (cm == null) return 0;
+        NetworkCapabilities active = cm.getNetworkCapabilities(cm.getActiveNetwork());
+        boolean appVpn = active != null && active.hasTransport(NetworkCapabilities.TRANSPORT_VPN);
+        if (appVpn) return 3;
+        for (Network network : cm.getAllNetworks()) {
+            NetworkCapabilities nc = cm.getNetworkCapabilities(network);
+            if (nc != null && nc.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) {
+                return 2;
+            }
+        }
+        return 0;
+    }
+
+    private static int extractGlobalIpv6Prefix16(LinkProperties properties) {
+        if (properties == null) return -1;
+        int firstGlobal = -1;
+        for (LinkAddress linkAddress : properties.getLinkAddresses()) {
+            InetAddress address = linkAddress.getAddress();
+            if (!(address instanceof Inet6Address)) continue;
+            byte[] raw = address.getAddress();
+            if (raw.length != 16 || (raw[0] & 0xE0) != 0x20) continue;
+            int prefix = ((raw[0] & 0xFF) << 8) | (raw[1] & 0xFF);
+            if (prefix == 0x2408 || prefix == 0x2409 || prefix == 0x240E) {
+                return prefix;
+            }
+            if (firstGlobal < 0) firstGlobal = prefix;
+        }
+        return firstGlobal;
+    }
+
+    // Active internet network's global unicast IPv6 /16 prefix.
+    // Ignores background VoLTE/IMS cellular interfaces that lack NET_CAPABILITY_INTERNET.
+    public static int activeIpv6Prefix16() {
+        ConnectivityManager cm = getContext().getSystemService(ConnectivityManager.class);
+        if (cm == null) return -1;
+        Network active = cm.getActiveNetwork();
+        if (active != null) {
+            NetworkCapabilities activeCaps = cm.getNetworkCapabilities(active);
+            int p = extractGlobalIpv6Prefix16(cm.getLinkProperties(active));
+            if (p > 0) return p;
+            if (activeCaps != null
+                    && activeCaps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)) {
+                return -1;
+            }
+        }
+        int bestPrefix = -1;
+        int bestScore = -1;
+        for (Network network : cm.getAllNetworks()) {
+            NetworkCapabilities caps = cm.getNetworkCapabilities(network);
+            if (caps == null
+                    || !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                    || !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)) {
+                continue;
+            }
+            int p = extractGlobalIpv6Prefix16(cm.getLinkProperties(network));
+            if (p <= 0) continue;
+            int score = (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+                    || caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) ? 2 : 0)
+                    + (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) ? 1 : 0);
+            if (score > bestScore) {
+                bestScore = score;
+                bestPrefix = p;
+            }
+        }
+        return bestPrefix;
     }
 
     // IPv4 default gateway of the Wi-Fi or Ethernet network, looked up across

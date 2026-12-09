@@ -296,6 +296,22 @@ abstract final class Pref {
   static int get bedEnd =>
       _setting.get(SettingBoxKey.bedEnd, defaultValue: 540);
 
+  static int get bedDaySlot =>
+      _setting.get(SettingBoxKey.bedDaySlot, defaultValue: 0);
+
+  static int get bedNightSlot =>
+      _setting.get(SettingBoxKey.bedNightSlot, defaultValue: 1);
+
+  // 0 关；1/2/3 画面旋转 90°/180°/270°；5/6/7 方向映射 90°/180°/270°
+  static int get orientationOverlay =>
+      _setting.get(SettingBoxKey.orientationOverlay, defaultValue: 0);
+
+  static bool get hideStatusBar =>
+      _setting.get(SettingBoxKey.hideStatusBar, defaultValue: false);
+
+  static bool get hideNavBar =>
+      _setting.get(SettingBoxKey.hideNavBar, defaultValue: false);
+
   static bool get gravityFollowSystemLock =>
       _setting.get(SettingBoxKey.gravityFollowSystemLock, defaultValue: true);
 
@@ -2018,6 +2034,6 @@ abstract final class Pref {
 
   static int get nodeGuardToastMode => _setting.get(
     SettingBoxKey.nodeGuardToastMode,
-    defaultValue: PlatformUtils.isMobile ? 1 : 2,
+    defaultValue: 2,
   );
 }

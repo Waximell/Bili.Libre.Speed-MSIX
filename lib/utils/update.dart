@@ -64,8 +64,8 @@ abstract final class Update {
 
   static ({bool systemVpn, bool appVpn}) _readAndroidVpn() {
     if (!Platform.isAndroid) return (systemVpn: false, appVpn: false);
-    final info = PiliAndroidHelper.networkInfo();
-    return (systemVpn: info?.systemVpn ?? false, appVpn: info?.vpn ?? false);
+    final flags = PiliAndroidHelper.vpnFlags();
+    return (systemVpn: flags & 2 != 0, appVpn: flags & 1 != 0);
   }
 
   static Abi? _winAbi;
@@ -299,17 +299,18 @@ abstract final class Update {
     if (today != last) {
       slot %= n;
       final year = stamp ~/ 10000000;
-      if (now.year > year && stamp != 0) {
-        cache.put(LocalCacheKey.launchYears, {
-          ...?cache.get(LocalCacheKey.launchYears) as Map?,
-          '$year': stamp % 1000,
-        });
-      }
       final day = now.year > year
           ? 1
           : stamp % 1000 + (today > last ? 1 : 0);
-      cache.put(LocalCacheKey.launchDay, today * 1000 + day);
-      DailyCheckin.onNewDay(day);
+      DailyCheckin.onNewDay(day, () {
+        if (now.year > year && stamp != 0) {
+          cache.put(LocalCacheKey.launchYears, {
+            ...?cache.get(LocalCacheKey.launchYears) as Map?,
+            '$year': stamp % 1000,
+          });
+        }
+        cache.put(LocalCacheKey.launchDay, today * 1000 + day);
+      });
     }
     if (Platform.isWindows && cache.get(LocalCacheKey.pcChecked) == null) {
       cache.put(LocalCacheKey.pcChecked, true);
@@ -324,7 +325,7 @@ abstract final class Update {
     if (bucket == 0 || (ignore is Map && ignore['temporary'] == false)) {
       checkUpdate();
     }
-    if (bucket != 0 && (slot ~/ n) & 4 == 0) {
+    if (bucket != 0 && slot & 32 == 0) {
       WidgetsBinding.instance.addPostFrameCallback(
         (_) => BroTechScripts.refresh(bucket - 1),
       );
