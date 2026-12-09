@@ -142,7 +142,7 @@ jobs:
         with:
           distribution: "zulu"
           java-version: "17"
-          cache: ${{ inputs.tag == '' && 'gradle' || '' }}
+          cache: "gradle"
           cache-dependency-path: |
             android/*.gradle*
             android/**/gradle-wrapper.properties
@@ -280,10 +280,18 @@ jobs:
       - name: Build iOS
         shell: bash
         run: |
+          set -euo pipefail
           flutter build ios --release --no-codesign --dart-define-from-file=pili_release.json --no-pub
-          ln -sf ./build/ios/iphoneos Payload
-          find Payload/Runner.app/Frameworks -type d -name "*.framework" -exec codesign --force --sign - --preserve-metadata=identifier,entitlements {} \;
-          zip -r9 "PiliBro_ios_${{ env.artifact_version }}.ipa" Payload/Runner.app
+          SEVENZIP=$(command -v 7zz || command -v 7z || true)
+          if [ -z "$SEVENZIP" ]; then
+            HOMEBREW_NO_AUTO_UPDATE=1 brew install sevenzip
+            SEVENZIP=$(command -v 7zz || command -v 7z)
+          fi
+          rm -rf ipa_stage
+          mkdir -p ipa_stage/Payload
+          cp -a build/ios/iphoneos/Runner.app ipa_stage/Payload/
+          find ipa_stage/Payload/Runner.app/Frameworks -type d -name "*.framework" -exec codesign --force --sign - --preserve-metadata=identifier,entitlements {} \;
+          (cd ipa_stage && "$SEVENZIP" a -tzip -mx=9 -mfb=258 -mpass=15 -mmt=on "../PiliBro_ios_${{ env.artifact_version }}.ipa" Payload/Runner.app)
 
       - name: Upload iOS
         uses: actions/upload-artifact@v7
@@ -343,9 +351,13 @@ jobs:
       - name: Prepare DMG
         shell: bash
         run: |
+          set -euo pipefail
           npm install --global create-dmg
           create-dmg build/macos/Build/Products/Release/PiliBro.app || true
-          mv PiliBro*.dmg "PiliBro_macos_${{ env.artifact_version }}.dmg"
+          raw_dmg=$(ls PiliBro*.dmg | head -n 1)
+          mv "$raw_dmg" raw_macos.dmg
+          hdiutil convert raw_macos.dmg -format ULMO -o "PiliBro_macos_${{ env.artifact_version }}.dmg"
+          rm -f raw_macos.dmg
 
       - name: Upload macOS
         uses: actions/upload-artifact@v7
@@ -375,7 +387,7 @@ jobs:
         shell: bash
         run: |
           sudo apt-get update
-          sudo apt-get install -y libgtk-3-dev libayatana-appindicator3-dev webkit2gtk-4.1 libasound2-dev libmpv-dev
+          sudo apt-get install -y --no-install-recommends libgtk-3-dev libayatana-appindicator3-dev webkit2gtk-4.1 libasound2-dev libmpv-dev
 
       - name: Read Flutter version
         id: flutter_ver
@@ -407,9 +419,9 @@ jobs:
         shell: bash
         run: flutter build linux --release --dart-define-from-file=pili_release.json --no-pub
 
-      - name: Package tar.gz
+      - name: Package tar.xz
         shell: bash
-        run: tar -zcvf "PiliBro_linux_${{ env.artifact_version }}_amd64.tar.gz" -C build/linux/x64/release/bundle .
+        run: tar -cf - -C build/linux/x64/release/bundle . | xz --x86 --lzma2=preset=9e,dict=128MiB -T0 > "PiliBro_linux_${{ env.artifact_version }}_amd64.tar.xz"
 
       - name: Package deb
         shell: bash
@@ -432,7 +444,7 @@ jobs:
           chmod 0644 DEBIAN/control DEBIAN/md5sums
           chmod 0755 DEBIAN/postinst DEBIAN/postrm DEBIAN/prerm
           popd
-          dpkg-deb --build --verbose --root-owner-group "PiliBro_linux_${{ env.artifact_version }}_amd64"
+          dpkg-deb -Zxz -z9 -Sextreme --build --verbose --root-owner-group "PiliBro_linux_${{ env.artifact_version }}_amd64"
 
       - name: Package rpm
         shell: bash
@@ -445,7 +457,7 @@ jobs:
           cp -r build/linux/x64/release/bundle/* "$SRC_DIR/bundle/"
           cp assets/linux/org.BroTech.gege.pilibro.desktop "$SRC_DIR/assets/org.BroTech.gege.pilibro.desktop"
           cp assets/linux/pilibro.png "$SRC_DIR/assets/pilibro.png"
-          tar -zcvf "$RPM_BUILD_ROOT/SOURCES/pilibro-${{ env.version }}.tar.gz" -C "$PWD" "pilibro-${{ env.version }}"
+          tar -cf "$RPM_BUILD_ROOT/SOURCES/pilibro-${{ env.version }}.tar" -C "$PWD" "pilibro-${{ env.version }}"
           cat > "$RPM_BUILD_ROOT/SPECS/pilibro.spec" <<SPEC_EOF
           %global debug_package %{nil}
           Name:           pilibro
@@ -453,7 +465,7 @@ jobs:
           Release:        1%{?dist}
           Summary:        PiliBro Linux Version
           License:        GPL-3.0
-          Source0:        pilibro-${{ env.version }}.tar.gz
+          Source0:        pilibro-${{ env.version }}.tar
           Requires:       desktop-file-utils, hicolor-icon-theme
 
           %description
@@ -494,7 +506,7 @@ jobs:
           - Initial RPM release
           SPEC_EOF
           sed -i "s/DATE/${DATE}/g" "$RPM_BUILD_ROOT/SPECS/pilibro.spec"
-          rpmbuild --define "_topdir $RPM_BUILD_ROOT" -bb "$RPM_BUILD_ROOT/SPECS/pilibro.spec"
+          rpmbuild --define "_topdir $RPM_BUILD_ROOT" --define "_binary_payload w9.xzdio" -bb "$RPM_BUILD_ROOT/SPECS/pilibro.spec"
           find "$RPM_BUILD_ROOT/RPMS" -name "*.rpm" -exec mv {} "PiliBro_linux_${{ env.artifact_version }}_amd64.rpm" \;
 
       - name: Package AppImage
@@ -519,14 +531,14 @@ jobs:
           exec "${HERE}/usr/bin/pilibro" "$@"
           APPRUN_EOF
           chmod +x "$APPDIR/AppRun"
-          ARCH=x86_64 ./appimagetool-x86_64.AppImage "$APPDIR" "PiliBro_linux_${{ env.artifact_version }}_amd64.AppImage"
+          ARCH=x86_64 ./appimagetool-x86_64.AppImage --comp zstd --mksquashfs-opt -Xcompression-level --mksquashfs-opt 22 "$APPDIR" "PiliBro_linux_${{ env.artifact_version }}_amd64.AppImage"
 
       - name: Upload Linux
         uses: actions/upload-artifact@v7
         with:
           name: release-linux
           path: |
-            PiliBro_linux_*.tar.gz
+            PiliBro_linux_*.tar.xz
             PiliBro_linux_*.deb
             PiliBro_linux_*.rpm
             PiliBro_linux_*.AppImage
@@ -979,7 +991,7 @@ jobs:
               "windows_arm64": maybe_one("PiliBro_WoA_*_aarch64.exe"),
               "ios": maybe_one("PiliBro_ios_*.ipa"),
               "mac": maybe_one("PiliBro_macos_*.dmg"),
-              "linux_targz": maybe_one("PiliBro_linux_*_amd64.tar.gz"),
+              "linux_tarxz": maybe_one("PiliBro_linux_*_amd64.tar.xz"),
               "linux_appimage": maybe_one("PiliBro_linux_*_amd64.AppImage"),
               "linux_deb": maybe_one("PiliBro_linux_*_amd64.deb"),
               "linux_rpm": maybe_one("PiliBro_linux_*_amd64.rpm"),
@@ -1074,7 +1086,7 @@ jobs:
 
           [![WoA aarch64](https://img.shields.io/badge/WoA-aarch64原生-0091BD?style=for-the-badge&logo=arm&logoColor=white)]({win_arm64}) [![Qualcomm Snapdragon](https://img.shields.io/badge/Snapdragon-3253DC?style=for-the-badge&logo=qualcomm&logoColor=white)]({win_arm64})''')
 
-          if files["mac"] or files["ios"] or files["linux_targz"]:
+          if files["mac"] or files["ios"] or files["linux_tarxz"]:
               parts.append("---")
 
           if files["mac"]:
@@ -1089,12 +1101,12 @@ jobs:
 
           [![Apple](https://img.shields.io/badge/Apple-000000?style=for-the-badge&logo=apple&logoColor=white)]({ios}) [![iPadOS](https://img.shields.io/badge/iPadOS-5E5CE6?style=for-the-badge&logo=apple&logoColor=white)]({ios})''')
 
-          if files["linux_targz"]:
-              targz = asset_url("linux_targz")
+          if files["linux_tarxz"]:
+              tarxz = asset_url("linux_tarxz")
               appimage = asset_url("linux_appimage")
               deb = asset_url("linux_deb")
               rpm = asset_url("linux_rpm")
-              parts.append(f'''Linux [下载]({targz})
+              parts.append(f'''Linux [下载]({tarxz})
 
           [![Linux](https://img.shields.io/badge/Linux-333333?style=for-the-badge&logo=linux&logoColor=white)]({appimage}) [![AppImage](https://img.shields.io/badge/AppImage-通用版-00A98F?style=for-the-badge&logoColor=white)]({appimage})
 
