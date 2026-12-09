@@ -606,5 +606,5 @@ jobs:
           shopt -s nullglob
           files=(dist/*.msixbundle dist/*.msix dist/*.zip)
           # git 的 ref 名不允许空格，tag 用连字符，标题里保留空格
-          RELEASE_TAG="PiliBro-$TAG-Msixbundle"
+          RELEASE_TAG="PiliBro-$FULL-Msixbundle"
           gh release create "$RELEASE_TAG" "${files[@]}" --repo "$REPO" --target "$SHA" --title "PiliBro $TAG Msixbundle" --notes-file notes.md
