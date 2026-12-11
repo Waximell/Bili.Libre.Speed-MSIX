@@ -1,4 +1,3 @@
-import 'dart:async' show Timer;
 import 'dart:io' show Platform;
 
 import 'package:PiliBro/pages/audio/mini_player.dart' show PlaybackBar;
@@ -28,14 +27,11 @@ class WindowController {
   double? _opacity;
 
   final _setting = GStorage.setting;
-  bool _isMaximized = false;
   bool _isMinimized = false;
+  bool _boundsDirty = false;
   set windowMaximizedPref(bool value) {
     _setting.put(SettingBoxKey.isWindowMaximized, value);
   }
-  Timer? _moveTimer;
-  Timer? _resizeTimer;
-  static const _kDuration = Duration(milliseconds: 200);
   late int exitBehavior = Pref.exitBehavior;
   late bool pauseOnMinimize = Pref.pauseOnMinimize;
   late int minimizePipMode = Pref.minimizePipMode;
@@ -49,7 +45,6 @@ class WindowController {
     if (window == null) return;
     _window = window;
     _windowId = window.addListener(_windowListener);
-    _isMaximized = window.isMaximized;
   }
 
   void _windowListener(WindowEvent event) {
@@ -90,25 +85,28 @@ class WindowController {
         break;
       case WindowMaximizedEvent():
         _isMinimized = false;
-        windowMaximizedPref = _isMaximized = true;
+        windowMaximizedPref = true;
         break;
       case WindowRestoredEvent():
-        _isMinimized = false;
-        if (_isMaximized) {
-          windowMaximizedPref = _isMaximized = false;
-        }
-        if (pauseOnMinimize && _minimizedPlaying) {
-          _minimizedPlaying = false;
-          PlPlayerController.instance?.play();
+        if (_isMinimized) {
+          _isMinimized = false;
+          if (pauseOnMinimize && _minimizedPlaying) {
+            _minimizedPlaying = false;
+            PlPlayerController.instance?.play();
+          }
+        } else {
+          windowMaximizedPref = false;
         }
         break;
       case WindowMovedEvent():
-        _moveTimer?.cancel();
-        _moveTimer = Timer(_kDuration, onWindowMoved);
-        break;
       case WindowResizedEvent():
-        _resizeTimer?.cancel();
-        _resizeTimer = Timer(_kDuration, onWindowResized);
+        if (_window case final window?) {
+          if (!(PlPlayerController.instance?.updatePipBounds(window) ?? false) &&
+              !window.isMaximized &&
+              !_isMinimized) {
+            _boundsDirty = true;
+          }
+        }
         break;
       case WindowCreatedEvent():
         break;
@@ -129,17 +127,8 @@ class WindowController {
     }
   }
 
-  void onWindowMoved() {
-    final window = _window;
-    if (window == null || window.isMaximized || _isMinimized) return;
-    if (PlPlayerController.instance?.updatePipBounds(window) ?? false) {
-      return;
-    }
-    final position = window.position;
-    _setting.put(SettingBoxKey.windowPosition, [position.x, position.y]);
-  }
-
-  void onWindowResized() {
+  void _saveWindowBounds() {
+    if (!_boundsDirty) return;
     final window = _window;
     if (window == null || window.isMaximized || _isMinimized) return;
     if (PlPlayerController.instance?.updatePipBounds(window) ?? false) {
@@ -159,9 +148,8 @@ class WindowController {
     // The window and the tray menu can both ask to close: shut down once.
     if (_closing) return;
     _closing = true;
-    _moveTimer?.cancel();
-    _resizeTimer?.cancel();
-    onWindowResized();
+    _saveWindowBounds();
+    PipOverlayService.flush();
     // A step that hangs or throws (the Linux tray did) must not keep the
     // process alive: cleanup gets a bounded time, then the process exits.
     await () async {
@@ -216,8 +204,6 @@ class WindowController {
   }
 
   void dispose() {
-    _moveTimer?.cancel();
-    _resizeTimer?.cancel();
     _window?.removeListener(_windowId!);
     _window = null;
   }

@@ -273,6 +273,7 @@ abstract final class SettingBoxKey {
       slideHorizontal = 'slideHorizontal',
       enableScrollVolume = 'enableScrollVolume',
       showBottomVolume = 'showBottomVolume',
+      showHomeRefreshBtn = 'showHomeRefreshBtn',
       retryCount = 'retryCount',
       retryDelay = 'retryDelay',
       liveQuality = 'liveQuality',
@@ -359,7 +360,6 @@ abstract final class SettingBoxKey {
       windowPosition = 'windowPosition',
       isWindowMaximized = 'isWindowMaximized',
       showWindowTitleBar = 'showWindowTitleBar',
-      desktopVolume = 'desktopVolume',
       showTrayIcon = 'showTrayIcon',
       enableWindowsSmtc = 'enableWindowsSmtc',
       uiScale = 'uiScale';

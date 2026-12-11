@@ -49,7 +49,6 @@ import 'package:PiliBro/utils/device_utils.dart';
 import 'package:PiliBro/utils/duration_utils.dart';
 import 'package:PiliBro/utils/extension/box_ext.dart';
 import 'package:PiliBro/utils/extension/native_geometry_ext.dart';
-import 'package:PiliBro/utils/extension/num_ext.dart';
 import 'package:PiliBro/utils/feed_back.dart';
 import 'package:PiliBro/utils/image_utils.dart';
 import 'package:PiliBro/utils/ios/pip_helper.dart';
@@ -124,9 +123,7 @@ class PlPlayerController
   final RxDouble _playbackSpeed = Pref.playSpeedDefault.obs;
   late final RxDouble _longPressSpeed = Pref.longPressSpeedDefault.obs;
 
-  final RxDouble volume = RxDouble(
-    PlatformUtils.isDesktop ? Pref.desktopVolume : 1.0,
-  );
+  final RxDouble volume = RxDouble(1.0);
   final setSystemBrightness = Pref.setSystemBrightness;
 
   final RxDouble brightness = (-1.0).obs;
@@ -2384,9 +2381,6 @@ class PlPlayerController
     volumeTimer = Timer(const Duration(milliseconds: 200), () {
       volumeIndicator.value = false;
       volumeInterceptEventStream = false;
-      if (PlatformUtils.isDesktop) {
-        setting.put(SettingBoxKey.desktopVolume, volume.toPrecision(3));
-      }
     });
   }
 

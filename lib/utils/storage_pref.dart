@@ -39,7 +39,6 @@ import 'package:PiliBro/plugin/pl_player/models/orientation_mode.dart';
 import 'package:PiliBro/plugin/pl_player/models/play_repeat.dart';
 import 'package:PiliBro/utils/device_utils.dart';
 import 'package:PiliBro/utils/extension/iterable_ext.dart';
-import 'package:PiliBro/utils/global_data.dart';
 import 'package:PiliBro/utils/login_utils.dart';
 import 'package:PiliBro/utils/platform_utils.dart';
 import 'package:PiliBro/utils/storage.dart';
@@ -73,8 +72,9 @@ abstract final class Pref {
     ),
   );
 
-  static Set<int> get blackMids =>
-      _localCache.get(LocalCacheKey.blackMids, defaultValue: <int>{});
+  static Set<int> get blackMids => Set<int>.from(
+    (_localCache.get(LocalCacheKey.blackMids) as Iterable?) ?? const <int>{},
+  );
 
   static set blackMids(Set<int> blackMidsSet) =>
       _localCache.put(LocalCacheKey.blackMids, blackMidsSet);
@@ -84,15 +84,9 @@ abstract final class Pref {
     defaultValue: RuleFilter.empty(),
   );
 
-  static void setBlackMid(int mid) => _localCache.put(
-    LocalCacheKey.blackMids,
-    GlobalData().blackMids..add(mid),
-  );
+  static void setBlackMid(int mid) {}
 
-  static void removeBlackMid(int mid) => _localCache.put(
-    LocalCacheKey.blackMids,
-    GlobalData().blackMids..remove(mid),
-  );
+  static void removeBlackMid(int mid) {}
 
   static MemberTabType get memberTab =>
       MemberTabType.values[_setting.get(
@@ -1168,6 +1162,11 @@ abstract final class Pref {
     defaultValue: PlatformUtils.isDesktop,
   );
 
+  static bool get showHomeRefreshBtn => _setting.get(
+    SettingBoxKey.showHomeRefreshBtn,
+    defaultValue: PlatformUtils.isDesktop,
+  );
+
   // 四个象限都是进度，分界线在一半
   static int get slideHorizontal =>
       _setting.get(SettingBoxKey.slideHorizontal, defaultValue: 0x155);
@@ -1846,8 +1845,6 @@ abstract final class Pref {
   static bool get showWindowTitleBar =>
       _setting.get(SettingBoxKey.showWindowTitleBar, defaultValue: true);
 
-  static double get desktopVolume =>
-      _setting.get(SettingBoxKey.desktopVolume, defaultValue: 1.0);
 
   /// 一键三连方案：0 默认(Web) / 1 改进(App) / 2 回退(Web失败自动切App)
   static int get tripleMode =>

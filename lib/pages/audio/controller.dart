@@ -56,8 +56,6 @@ import 'package:PiliBro/utils/page_utils.dart';
 import 'package:PiliBro/utils/path_utils.dart';
 import 'package:PiliBro/utils/platform_utils.dart';
 import 'package:PiliBro/utils/share_utils.dart';
-import 'package:PiliBro/utils/storage.dart';
-import 'package:PiliBro/utils/storage_key.dart';
 import 'package:PiliBro/utils/storage_pref.dart';
 import 'package:PiliBro/utils/utils.dart';
 import 'package:PiliBro/utils/video_utils.dart';
@@ -183,7 +181,9 @@ class AudioController extends GetxController
   ListOrder order = ListOrder.ORDER_NORMAL;
 
   double? _lastVolume;
-  late final RxDouble desktopVolume = RxDouble(Pref.desktopVolume);
+  late final RxDouble desktopVolume = RxDouble(
+    PlPlayerController.instance?.volume.value ?? 1.0,
+  );
 
   Timer? _statusTimer;
 
@@ -224,7 +224,6 @@ class AudioController extends GetxController
         ..volume.value = volume
         ..setVolumeCapped(pl.videoPlayerController, volume);
     }
-    GStorage.setting.put(SettingBoxKey.desktopVolume, volume.toPrecision(3));
   }
 
   @override
