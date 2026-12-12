@@ -11,6 +11,7 @@ import 'package:PiliBro/pages/about/view.dart';
 import 'package:PiliBro/pages/brotech/view.dart';
 import 'package:PiliBro/pages/login/controller.dart';
 import 'package:PiliBro/pages/setting/common_setting.dart';
+import 'package:PiliBro/pages/setting/pages/ux_lab.dart';
 import 'package:PiliBro/pages/setting/pc_check.dart';
 import 'package:PiliBro/pages/setting/tv_remote_setup.dart';
 import 'package:PiliBro/pages/setting/widgets/multi_select_dialog.dart';
@@ -257,6 +258,11 @@ class _SettingPageState extends State<SettingPage> {
           onTap: () => _toPage(_items.last.type),
           leading: _items.last.icon,
           title: Text(_items.last.type.title, style: titleStyle),
+        ),
+        ListTile(
+          onTap: () => Get.to(() => const UxLabPage()),
+          leading: const Icon(Icons.science_outlined),
+          title: Text('实验室（UX）', style: titleStyle),
         ),
         if (!Pref.hideSettingGateway)
           ListTile(

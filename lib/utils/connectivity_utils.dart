@@ -181,7 +181,8 @@ abstract final class ConnectivityUtils {
     return null;
   }
 
-  static bool get useAdaptiveCellularBuffer => _cellularQualityMode == 3;
+  static bool get useAdaptiveCellularBuffer =>
+      _cellularQualityMode == 3 && _cellularCarrierMatched;
 
   static List<VideoDecodeFormatType> effectiveCodecs() {
     final peak = _networkPeakCodecs;
@@ -260,21 +261,25 @@ abstract final class ConnectivityUtils {
       final metered = android?.metered ?? linuxMetered;
       final weakHint = _bufferingWeak || (android?.weakHint ?? false);
 
-      bool wifiSigWeak() => isAndroid && _wifiRssiThreshold == 0
-          ? (signalLevel != null && signalLevel < 3) || weakHint
-          : rssi != null && rssi < _wifiRssiThreshold;
       final wifiWeak =
           _wifiNetworkPolicy &&
           switch (_wifiNetworkPolicyMode) {
-            0 => wifiSigWeak(),
+            0 =>
+              isAndroid && _wifiRssiThreshold == 0
+                  ? (signalLevel != null && signalLevel < 3) || weakHint
+                  : rssi != null && rssi < _wifiRssiThreshold,
             1 => linkSpeed != null && linkSpeed < _wifiMinLinkSpeed,
             2 =>
-              wifiSigWeak() &&
+              (isAndroid && _wifiRssiThreshold == 0
+                      ? (signalLevel != null && signalLevel < 3) || weakHint
+                      : rssi != null && rssi < _wifiRssiThreshold) &&
                   linkSpeed != null &&
                   linkSpeed < _wifiMinLinkSpeed,
             _ =>
-              wifiSigWeak() ||
-                  linkSpeed != null && linkSpeed < _wifiMinLinkSpeed,
+              (isAndroid && _wifiRssiThreshold == 0
+                      ? (signalLevel != null && signalLevel < 3) || weakHint
+                      : rssi != null && rssi < _wifiRssiThreshold) ||
+                  (linkSpeed != null && linkSpeed < _wifiMinLinkSpeed),
           };
       return NetworkProfile(
         transport: NetworkTransport.wifi,
@@ -357,26 +362,66 @@ abstract final class ConnectivityUtils {
       var useCellularPreferences = true;
       if (matched) {
         final preferCellular = _cellularQualityMode == 2;
-        bool sig() => android?.cellularDbm != null
-            ? (preferCellular
-                  ? android!.cellularDbm! > _cellularDbmThreshold
-                  : android!.cellularDbm! < _cellularDbmThreshold)
-            : android?.signalLevel != null &&
-                  (preferCellular
-                      ? android!.signalLevel! > _cellularSignalLevelThreshold
-                      : android!.signalLevel! < _cellularSignalLevelThreshold);
-        bool spd() =>
-            android?.downstreamKbps != null &&
-            (preferCellular
-                ? android!.downstreamKbps! > _cellularDownstreamThresholdKbps
-                : android!.downstreamKbps! < _cellularDownstreamThresholdKbps);
-        final hit = switch (_cellularQualityJudgeMode) {
-          0 => sig(),
-          1 => spd(),
-          2 => sig() && spd(),
-          _ => sig() || spd(),
-        };
-        useCellularPreferences = preferCellular ? !hit : hit;
+        if (android == null) {
+          useCellularPreferences = preferCellular;
+        } else {
+          useCellularPreferences =
+              preferCellular !=
+              switch (_cellularQualityJudgeMode) {
+                0 =>
+                  android.cellularDbm != null
+                      ? (preferCellular
+                            ? android.cellularDbm! > _cellularDbmThreshold
+                            : android.cellularDbm! < _cellularDbmThreshold)
+                      : android.signalLevel != null &&
+                            (preferCellular
+                                ? android.signalLevel! >
+                                      _cellularSignalLevelThreshold
+                                : android.signalLevel! <
+                                      _cellularSignalLevelThreshold),
+                1 =>
+                  android.downstreamKbps != null &&
+                      (preferCellular
+                          ? android.downstreamKbps! >
+                                _cellularDownstreamThresholdKbps
+                          : android.downstreamKbps! <
+                                _cellularDownstreamThresholdKbps),
+                2 =>
+                  (android.cellularDbm != null
+                          ? (preferCellular
+                                ? android.cellularDbm! > _cellularDbmThreshold
+                                : android.cellularDbm! < _cellularDbmThreshold)
+                          : android.signalLevel != null &&
+                                (preferCellular
+                                    ? android.signalLevel! >
+                                          _cellularSignalLevelThreshold
+                                    : android.signalLevel! <
+                                          _cellularSignalLevelThreshold)) &&
+                      android.downstreamKbps != null &&
+                      (preferCellular
+                          ? android.downstreamKbps! >
+                                _cellularDownstreamThresholdKbps
+                          : android.downstreamKbps! <
+                                _cellularDownstreamThresholdKbps),
+                _ =>
+                  (android.cellularDbm != null
+                          ? (preferCellular
+                                ? android.cellularDbm! > _cellularDbmThreshold
+                                : android.cellularDbm! < _cellularDbmThreshold)
+                          : android.signalLevel != null &&
+                                (preferCellular
+                                    ? android.signalLevel! >
+                                          _cellularSignalLevelThreshold
+                                    : android.signalLevel! <
+                                          _cellularSignalLevelThreshold)) ||
+                      (android.downstreamKbps != null &&
+                          (preferCellular
+                              ? android.downstreamKbps! >
+                                    _cellularDownstreamThresholdKbps
+                              : android.downstreamKbps! <
+                                    _cellularDownstreamThresholdKbps)),
+              };
+        }
       }
 
       return NetworkProfile(

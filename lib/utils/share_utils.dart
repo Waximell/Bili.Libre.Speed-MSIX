@@ -3,6 +3,7 @@ import 'dart:io' show Platform;
 import 'package:PiliBro/http/constants.dart';
 import 'package:PiliBro/utils/device_utils.dart';
 import 'package:PiliBro/utils/platform_utils.dart';
+import 'package:PiliBro/utils/storage_pref.dart';
 import 'package:PiliBro/utils/utils.dart';
 import 'package:device_info_plus/device_info_plus.dart';
 import 'package:flutter/rendering.dart' show Rect;
@@ -50,9 +51,8 @@ abstract final class ShareUtils {
   /// 「分享视频」文案（移动端唤起系统分享，桌面端直接复制）
   static Future<void> shareVideo(String? title, String? up, String url) =>
       shareText(
-        up == null
-            ? '$title - ${toShortUrl(url)}$_shareFooter'
-            : '$title UP主: $up - ${toShortUrl(url)}$_shareFooter',
+        '${up == null ? title : '$title UP主: $up'} - ${toShortUrl(url)}'
+        '${Pref.shareFooterPromo ? _shareFooter : '\n～来自 PiliBro'}',
       );
 
   static Future<void> shareText(String text) {

@@ -358,7 +358,7 @@ List<SettingsModel> get playSettings => [
     title: '底部进度条展示',
     leading: const Icon(Icons.border_bottom_outlined),
     getSubtitle: () => '当前展示方式：${Pref.btmProgressBehavior.label}',
-    onTap: _showProgressBehaviorDialog,
+    onTap: showProgressBehaviorDialog,
   ),
   const SwitchModel(
     title: '进度条固定在底部（非全屏）',
@@ -513,7 +513,7 @@ Future<void> _showPlayerSpaceDialog(
   }
 }
 
-Future<void> _showProgressBehaviorDialog(
+Future<void> showProgressBehaviorDialog(
   BuildContext context,
   VoidCallback setState,
 ) async {

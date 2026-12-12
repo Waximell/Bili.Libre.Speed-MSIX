@@ -73,7 +73,7 @@ final class TrafficStatsService with WidgetsBindingObserver {
     _windowsFlags |= _wfPaused;
     _timer?.cancel();
     _timer = null;
-    if (_box != null) unawaited(_sample().then((_) => flush()));
+    if (_box != null) unawaited(_sample());
   }
 
   void resumeWindowsSampling() {

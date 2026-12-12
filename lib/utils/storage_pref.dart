@@ -2059,4 +2059,19 @@ abstract final class Pref {
     SettingBoxKey.nodeGuardToastMode,
     defaultValue: 2,
   );
+
+  static bool get dolbyForcePassthrough => _setting.get(
+    SettingBoxKey.dolbyForcePassthrough,
+    defaultValue: true,
+  );
+
+  static bool get dolbyExternalGuide => _setting.get(
+    SettingBoxKey.dolbyExternalGuide,
+    defaultValue: true,
+  );
+
+  static bool get shareFooterPromo => _setting.get(
+    SettingBoxKey.shareFooterPromo,
+    defaultValue: true,
+  );
 }

@@ -159,6 +159,17 @@ class PlPlayerController
   int _heartDuration = 0;
   int? _clickedCid;
   int _lastPositionEventSecond = -1;
+  int _posSecStartUs = 0;
+  int _posSecEndUs = 0;
+  int _bufSecStartUs = 0;
+  int _bufSecEndUs = Duration.microsecondsPerSecond;
+
+  void resetBuffered([int seconds = 0]) {
+    final startUs = seconds * Duration.microsecondsPerSecond;
+    _bufSecStartUs = startUs;
+    _bufSecEndUs = startUs + Duration.microsecondsPerSecond;
+    buffered.value = seconds;
+  }
   final Stopwatch _positionClock = Stopwatch()..start();
   late final int _statsSampleTicks = _positionClock.frequency >> 1;
   int _nextStatsSampleTick = 0;
@@ -572,6 +583,7 @@ class PlPlayerController
   late final bool mediacodecEmbed =
       hwdec == 'mediacodec_embed' || _embedWithFallback;
   late final bool _embedWithFallback = hwdec.startsWith('mediacodec_embed,');
+  bool dolbyPassthrough = false;
   // While playing, hwdec-current is read every few seconds and matched
   // against the user's keywords (settings are taken on each open). Only the
   // decoder actually playing is read: the ones a file switch creates and drops
@@ -954,7 +966,7 @@ class PlPlayerController
 
   @override
   void didChangeMetrics() {
-    if (!_observingSystemOrientation) return;
+    if (!_observingSystemOrientation || isPipMode) return;
     final next = _currentSystemLandscape;
     if (_systemLandscape == next) return;
     _systemLandscape = next;
@@ -1243,7 +1255,7 @@ class PlPlayerController
     required int signal,
     DeviceOrientation? triggerOrientation,
   }) {
-    if (_fsProcessing || controlsLock.value) return;
+    if (_fsProcessing || controlsLock.value || isPipMode) return;
     if (_brotherMode) {
       if (!isFullScreen.value) {
         if (_brotherPlan.landscapeEnter &&
@@ -1466,6 +1478,7 @@ class PlPlayerController
     Volume? volume,
     AutoFullscreenMode autoFullScreen = AutoFullscreenMode.off,
     int? rotate,
+    bool forceEmbed = false,
   }) async {
     final previousPosition =
         _videoPlayerController?.state.position ?? Duration.zero;
@@ -1585,10 +1598,10 @@ class PlPlayerController
         },
         subtitle: Pref.subtitlePreference.name,
         danmakuEnabled: enableShowDanmakuAdaptive.value,
-        decoder: hwdec,
+        decoder: forceEmbed ? 'mediacodec_embed' : hwdec,
       );
       // 配置Player 音轨、字幕等等
-      await _createVideoController(dataSource, seekTo, volume, rotate);
+      await _createVideoController(dataSource, seekTo, volume, rotate, forceEmbed);
 
       if (_playerCount == 0) {
         _removeListeners();
@@ -1599,7 +1612,9 @@ class PlPlayerController
       }
 
       updateDuration(duration ?? _videoPlayerController!.state.duration);
-      position.value = buffered.value = seekTo?.inSeconds ?? 0;
+      final initSec = seekTo?.inSeconds ?? 0;
+      position.value = initSec;
+      resetBuffered(initSec);
 
       dataStatus.value = .loaded;
 
@@ -1724,8 +1739,8 @@ class PlPlayerController
             : null,
         enableHardwareAcceleration: enableHardwareRender,
         androidAttachSurfaceAfterVideoParameters: false,
-        vo: mediacodecEmbed ? 'mediacodec_embed' : null,
-        hwdec: mediacodecEmbed ? 'mediacodec' : hwdec,
+        vo: mediacodecEmbed || dolbyPassthrough ? 'mediacodec_embed' : null,
+        hwdec: mediacodecEmbed || dolbyPassthrough ? 'mediacodec' : hwdec,
       ),
     );
 
@@ -1747,6 +1762,7 @@ class PlPlayerController
     Duration? seekTo,
     Volume? volume,
     int? rotate,
+    bool forceEmbed,
   ) async {
     _weakWifiBufferTimer?.cancel();
     _weakWifiBufferTimer = null;
@@ -1755,6 +1771,18 @@ class PlPlayerController
     danmakuController?.clear();
 
     var player = _videoPlayerController;
+    final recreated = dolbyPassthrough != forceEmbed && player != null;
+    if (dolbyPassthrough != forceEmbed) {
+      dolbyPassthrough = forceEmbed;
+      if (player != null) {
+        _removeListeners();
+        await player.dispose();
+        _videoPlayerController = null;
+        _videoController = null;
+        _operatingRate = 0;
+        player = null;
+      }
+    }
 
     if (player == null) {
       player = await _initPlayer();
@@ -1766,7 +1794,10 @@ class PlPlayerController
         return;
       }
       _videoPlayerController = player;
-      if (isAnim && superResolutionType.value != .disable) {
+      if (recreated) {
+        videoFit.refresh();
+      }
+      if (!dolbyPassthrough && isAnim && superResolutionType.value != .disable) {
         await setShader();
       }
     }
@@ -1982,12 +2013,19 @@ class PlPlayerController
         _rawPositionListener?.call(position);
 
         final positionUs = position.inMicroseconds;
-        final lastSecond = _lastPositionEventSecond;
-        final secondStartUs = lastSecond * Duration.microsecondsPerSecond;
-        if (lastSecond < 0 ||
-            positionUs < secondStartUs ||
-            positionUs >= secondStartUs + Duration.microsecondsPerSecond) {
-          final posInSeconds = positionUs ~/ Duration.microsecondsPerSecond;
+        final secEndUs = _posSecEndUs;
+        if (positionUs < _posSecStartUs || positionUs >= secEndUs) {
+          final int posInSeconds;
+          final nextEndUs = secEndUs + Duration.microsecondsPerSecond;
+          if (positionUs >= secEndUs && positionUs < nextEndUs) {
+            posInSeconds = _lastPositionEventSecond + 1;
+            _posSecStartUs = secEndUs;
+            _posSecEndUs = nextEndUs;
+          } else {
+            posInSeconds = positionUs ~/ Duration.microsecondsPerSecond;
+            _posSecStartUs = posInSeconds * Duration.microsecondsPerSecond;
+            _posSecEndUs = _posSecStartUs + Duration.microsecondsPerSecond;
+          }
           _lastPositionEventSecond = posInSeconds;
           if (_hwdecWatchWords.isNotEmpty && ticks >= _nextHwdecWatchTick) {
             _nextHwdecWatchTick = ticks + _hwdecWatchTicks;
@@ -2028,7 +2066,22 @@ class PlPlayerController
         _updateIOSPip();
       }),
       stream.buffer.listen((Duration buffer) {
-        buffered.value = buffer.inSeconds;
+        final bufUs = buffer.inMicroseconds;
+        final secEndUs = _bufSecEndUs;
+        if (bufUs < _bufSecStartUs || bufUs >= secEndUs) {
+          final int bufSec;
+          final nextEndUs = secEndUs + Duration.microsecondsPerSecond;
+          if (bufUs >= secEndUs && bufUs < nextEndUs) {
+            bufSec = buffered.value + 1;
+            _bufSecStartUs = secEndUs;
+            _bufSecEndUs = nextEndUs;
+          } else {
+            bufSec = bufUs ~/ Duration.microsecondsPerSecond;
+            _bufSecStartUs = bufSec * Duration.microsecondsPerSecond;
+            _bufSecEndUs = _bufSecStartUs + Duration.microsecondsPerSecond;
+          }
+          buffered.value = bufSec;
+        }
       }),
       stream.buffering.listen((bool buffering) {
         PlaybackStatsService.updateBuffering(
@@ -2111,7 +2164,10 @@ class PlPlayerController
                 // if (kDebugMode) {
                 //   debugPrint("_buffered.value: ${_buffered.value}");
                 // }
-                if (isBuffering.value && buffered.value <= position.value) {
+                if (identical(player, _videoPlayerController) &&
+                    isBuffering.value &&
+                    player.state.buffer <=
+                        player.state.position + const Duration(seconds: 1)) {
                   if (await onCdnFallback?.call() == true) return;
                   SmartDialog.showToast(
                     '视频链接打开失败，重试中',
@@ -3043,7 +3099,7 @@ class PlPlayerController
     FullscreenExitCause exitCause = FullscreenExitCause.manual,
     DeviceOrientation? triggerOrientation,
   }) async {
-    if (isDesktopPip) return;
+    if (isDesktopPip || (isPipMode && status)) return;
     if (isFullScreen.value == status) return;
 
     if (_fsProcessing) return;

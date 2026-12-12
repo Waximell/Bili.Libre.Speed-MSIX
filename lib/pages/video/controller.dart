@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io' show Platform;
 import 'dart:math' show min;
 import 'dart:ui';
 
@@ -130,6 +131,8 @@ class VideoDetailController extends GetxController
   // 请求返回的视频信息
   late PlayUrlModel data;
   final RxBool videoState = false.obs;
+  final RxBool showDolbyGuide = false.obs;
+  static bool sessionDownloadAction = false;
   // Computed once per opened stream (onInit) and shared by the intro and the
   // comment header; null while no stream is open.
   final streamInfo = Rxn<({String? current, List<String> others})>();
@@ -930,7 +933,7 @@ class VideoDetailController extends GetxController
     playedTime = plPlayerController.videoPlayerController?.state.position;
     plPlayerController
       ..isBuffering.value = false
-      ..buffered.value = 0;
+      ..resetBuffered();
 
     firstVideo = findVideoByQa(currentVideoQa.code, setCodecs: true);
     videoUrl = _getCdnUrl(firstVideo.playUrls);
@@ -1173,6 +1176,26 @@ class VideoDetailController extends GetxController
       );
     }
 
+    final isDolby =
+        !isFileSource && currentVideoQa.value == VideoQuality.dolbyVision;
+    if ((isDolby && Pref.dolbyExternalGuide) != showDolbyGuide.value) {
+      showDolbyGuide.value = isDolby && Pref.dolbyExternalGuide;
+    }
+    if (showDolbyGuide.value && showReply && tabCtr.index != 0) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!isClosed && showDolbyGuide.value && tabCtr.index != 0) {
+          tabCtr.animateTo(0);
+        }
+      });
+    }
+    final forceEmbed =
+        isDolby &&
+        Platform.isAndroid &&
+        Pref.dolbyForcePassthrough &&
+        !plPlayerController.mediacodecEmbed;
+    if (forceEmbed != plPlayerController.dolbyPassthrough) {
+      videoState.value = false;
+    }
     await plPlayerController.setDataSource(
       isFileSource
           ? FileSource(
@@ -1215,6 +1238,7 @@ class VideoDetailController extends GetxController
       volume: volume,
       rotate: _rotate,
       autoFullScreen: autoFullScreen,
+      forceEmbed: forceEmbed,
     );
 
     if (isClosed) return;
@@ -1335,7 +1359,7 @@ class VideoDetailController extends GetxController
     playedTime = plPlayerController.videoPlayerController?.state.position;
     plPlayerController
       ..isBuffering.value = false
-      ..buffered.value = 0;
+      ..resetBuffered();
     _selectPreferredStreams();
     await playerInit(autoplay: wasPlaying);
   }
@@ -2116,6 +2140,7 @@ class VideoDetailController extends GetxController
   }
 
   Future<void> onDownload(BuildContext context) async {
+    sessionDownloadAction = true;
     VideoDetailData? videoDetail;
     List<ugc.BaseEpisodeItem>? episodes;
     PgcInfoModel? pgcItem;

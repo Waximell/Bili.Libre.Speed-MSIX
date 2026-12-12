@@ -479,7 +479,10 @@ abstract final class SettingBoxKey {
       nodeGuardProbeTimeoutBlock = 'nodeGuardProbeTimeoutBlock',
       nodeGuardDirectHostCache = 'nodeGuardDirectHostCache',
       nodeGuardCacheAudit = 'nodeGuardCacheAudit',
-      nodeGuardToastMode = 'nodeGuardToastMode';
+      nodeGuardToastMode = 'nodeGuardToastMode',
+      dolbyForcePassthrough = 'dolbyForcePassthrough',
+      dolbyExternalGuide = 'dolbyExternalGuide',
+      shareFooterPromo = 'shareFooterPromo';
 }
 
 abstract final class LocalCacheKey {

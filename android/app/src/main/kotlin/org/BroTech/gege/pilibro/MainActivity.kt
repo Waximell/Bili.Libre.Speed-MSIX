@@ -17,6 +17,7 @@ import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.BitmapFactory
 import android.graphics.drawable.Icon
+import android.net.Uri
 import android.os.Build
 import android.telephony.SubscriptionManager
 import android.telephony.TelephonyManager
@@ -180,6 +181,25 @@ class MainActivity : AudioServiceActivity() {
                             result.success(true)
                         } catch (e: Exception) {
                             result.error("INSTALLER_ERROR", e.message, null)
+                        }
+                    }
+                    "openExternalApp" -> {
+                        val pkg = call.argument<String>("package")
+                        val url = call.argument<String>("url")
+                        if (pkg.isNullOrEmpty() || url.isNullOrEmpty()) {
+                            result.success(false)
+                        } else {
+                            try {
+                                startActivity(
+                                    Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                                        setPackage(pkg)
+                                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    },
+                                )
+                                result.success(true)
+                            } catch (_: Throwable) {
+                                result.success(false)
+                            }
                         }
                     }
                     else -> result.notImplemented()

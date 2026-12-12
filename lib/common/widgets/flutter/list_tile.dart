@@ -757,24 +757,32 @@ class ListTile extends StatelessWidget {
         ? _LisTileDefaultsM3(context)
         : _LisTileDefaultsM2(context, listTileStyle);
 
-    final Color backgroundColor =
-        tileColor ??
-        tileTheme.tileColor ??
-        theme.listTileTheme.tileColor ??
-        defaults.tileColor!;
-    final Color selectedBackgroundColor =
-        selectedTileColor ??
-        tileTheme.selectedTileColor ??
-        theme.listTileTheme.selectedTileColor ??
-        defaults.tileColor!;
     final effectiveTileColor = selected
-        ? selectedBackgroundColor
-        : backgroundColor;
-    final bool hasOpaqueBackground =
-        backgroundColor.alpha > 0 || selectedBackgroundColor.alpha > 0;
-    if (onTap != null || onLongPress != null || hasOpaqueBackground) {
-      assert(_debugCheckBackgroundIsHidden(context));
-    }
+        ? selectedTileColor ??
+              tileTheme.selectedTileColor ??
+              theme.listTileTheme.selectedTileColor ??
+              defaults.tileColor!
+        : tileColor ??
+              tileTheme.tileColor ??
+              theme.listTileTheme.tileColor ??
+              defaults.tileColor!;
+    assert(
+      (onTap == null &&
+              onLongPress == null &&
+              effectiveTileColor.a <= 0 &&
+              (selected
+                          ? tileColor ??
+                                tileTheme.tileColor ??
+                                theme.listTileTheme.tileColor ??
+                                defaults.tileColor!
+                          : selectedTileColor ??
+                                tileTheme.selectedTileColor ??
+                                theme.listTileTheme.selectedTileColor ??
+                                defaults.tileColor!)
+                      .a <=
+                  0) ||
+          _debugCheckBackgroundIsHidden(context),
+    );
     final Set<WidgetState> states = <WidgetState>{
       if (!enabled) WidgetState.disabled,
       if (selected) WidgetState.selected,

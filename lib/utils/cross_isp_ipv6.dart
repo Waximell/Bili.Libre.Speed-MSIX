@@ -365,15 +365,6 @@ abstract final class CrossIspIpv6 {
     return 0;
   }
 
-  static int checkStaticBlock(String url, String host) {
-    final scanned = _scanUrl(url);
-    return _checkStaticScanned(
-      host,
-      scanned?.nonStdPort ?? false,
-      scanned?.hasUpper ?? true,
-    );
-  }
-
   static void invalidateHostCache() {
     _directHosts.clear();
     _cacheGeneration++;
@@ -660,76 +651,6 @@ abstract final class CrossIspIpv6 {
     }
   }
 
-  static Future<(String? finalUrl, String host, int blocked)> _evalCandidate(
-    String url,
-    int flags,
-    int localPrefix,
-    bool checkIpv6FirstHop,
-    bool checkIpv6OnRedirect,
-    bool runProbe,
-    Map<String, int> hostCache,
-  ) async {
-    final scanned = _scanUrl(url);
-    if (scanned == null) return (null, '', 0);
-    final host = scanned.host;
-    final staticActive = (flags & _fStatic) != 0;
-    if (staticActive) {
-      final staticBlocked = _checkStaticScanned(
-        host,
-        scanned.nonStdPort,
-        scanned.hasUpper,
-      );
-      if (staticBlocked != 0) return (null, host, staticBlocked);
-    }
-    final probeCheckStatic = (flags & _fProbeCheckStatic) != 0;
-    final cached = hostCache[host];
-    if (cached != null && cached != 0) {
-      if (cacheAudit) {
-        unawaited(
-          _auditBlockedHost(
-            url,
-            host,
-            cached,
-            localPrefix,
-            checkIpv6FirstHop,
-            runProbe,
-            probeCheckStatic,
-            checkIpv6OnRedirect,
-          ),
-        );
-      }
-      return (null, host, cached);
-    }
-    if (checkIpv6FirstHop && cached == null) {
-      final ipv6Blocked = await _lookupBlockedIpv6Prefix(
-        host,
-        localPrefix,
-        checkLiteral: !(staticActive && blockIpHost),
-      );
-      hostCache[host] = ipv6Blocked;
-      if (ipv6Blocked != 0) return (null, host, ipv6Blocked);
-    }
-    var finalUrl = url;
-    if (runProbe) {
-      final (resolvedUrl, redirectBlocked, _) = await _probeRedirect(
-        url,
-        host,
-        localPrefix,
-        probeCheckStatic,
-        checkIpv6OnRedirect,
-        hostCache,
-      );
-      if (redirectBlocked != 0) {
-        hostCache[host] = redirectBlocked;
-        return (null, host, redirectBlocked);
-      }
-      if ((flags & _fUseRedirect) != 0 && resolvedUrl != null) {
-        finalUrl = resolvedUrl;
-      }
-    }
-    return (finalUrl, host, 0);
-  }
-
   static Future<CrossIspPickResult?> pickCandidate(
     Iterable<String> playUrls, {
     required List<CDNService> cdnPriority,
@@ -746,6 +667,7 @@ abstract final class CrossIspIpv6 {
         localPrefix = p;
       }
     }
+    final staticActive = (flags & _fStatic) != 0;
     final checkIpv6FirstHop = (flags & _fIpv6) != 0 && localPrefix > 0;
     final checkIpv6OnRedirect = (flags & _fProbeCheckIpv6) != 0 && localPrefix > 0;
     final runProbe =
@@ -753,74 +675,115 @@ abstract final class CrossIspIpv6 {
         (checkIpv6OnRedirect ||
             (flags & (_fProbeCheckStatic | _fUseRedirect)) != 0 ||
             ((flags & (_fPcdnProbe | _fIpv6Probe)) != 0 && probeTimeoutBlock));
-    if (!checkIpv6FirstHop && (flags & _fStatic) == 0 && !runProbe) return null;
+    if (!checkIpv6FirstHop && !staticActive && !runProbe) return null;
+    final probeCheckStatic = (flags & _fProbeCheckStatic) != 0;
+    final useRedirect = (flags & _fUseRedirect) != 0;
+    final checkLiteral = !(staticActive && blockIpHost);
 
     var firstBlockedReason = 0;
 
     for (var i = startCdnIndex; i < cdnPriority.length; i++) {
       final cdn = cdnPriority[i];
-      var checkedMirror = false;
-      if (cdn == CDNService.backupUrl || (isAudio && VideoUtils.disableAudioCDN)) {
-        String? first;
-        for (final url in playUrls) {
-          if (!VideoUtils.isMirrorCandidate(url)) continue;
-          if (url == first) continue;
-          first ??= url;
-          checkedMirror = true;
-          final (finalUrl, host, blocked) = await _evalCandidate(
-            url,
-            flags,
-            localPrefix,
-            checkIpv6FirstHop,
-            checkIpv6OnRedirect,
-            runProbe,
-            hostCache,
+      final it =
+          cdn == CDNService.backupUrl || (isAudio && VideoUtils.disableAudioCDN)
+          ? playUrls.iterator
+          : null;
+      String? first;
+      var more = true;
+      while (more) {
+        String? url;
+        if (it != null) {
+          while (it.moveNext()) {
+            final u = it.current;
+            if (u != first && VideoUtils.isMirrorCandidate(u)) {
+              first ??= u;
+              url = u;
+              break;
+            }
+          }
+          if (url == null && first != null) break;
+        }
+        if (url == null) {
+          more = false;
+          url = VideoUtils.getCdnUrl(
+            playUrls,
+            defaultCDNService: cdn,
+            isAudio: isAudio,
           );
-          if (finalUrl != null) {
-            if (firstBlockedReason == 0 && finalUrl == url) return null;
-            return (
-              url: finalUrl,
-              cdnIndex: i,
-              cdn: cdn,
-              host: finalUrl == url ? host : (extractHost(finalUrl) ?? host),
-              blockedPrefix: firstBlockedReason,
-              switchedCdn: i != startCdnIndex,
+        }
+        final scanned = _scanUrl(url);
+        if (scanned == null) continue;
+        final host = scanned.host;
+        if (staticActive) {
+          final staticBlocked = _checkStaticScanned(
+            host,
+            scanned.nonStdPort,
+            scanned.hasUpper,
+          );
+          if (staticBlocked != 0) {
+            if (firstBlockedReason == 0) firstBlockedReason = staticBlocked;
+            continue;
+          }
+        }
+        final cached = hostCache[host];
+        if (cached != null && cached != 0) {
+          if (cacheAudit) {
+            unawaited(
+              _auditBlockedHost(
+                url,
+                host,
+                cached,
+                localPrefix,
+                checkIpv6FirstHop,
+                runProbe,
+                probeCheckStatic,
+                checkIpv6OnRedirect,
+              ),
             );
           }
-          if (firstBlockedReason == 0 && blocked != 0) {
-            firstBlockedReason = blocked;
+          if (firstBlockedReason == 0) firstBlockedReason = cached;
+          continue;
+        }
+        if (checkIpv6FirstHop && cached == null) {
+          final ipv6Blocked = await _lookupBlockedIpv6Prefix(
+            host,
+            localPrefix,
+            checkLiteral: checkLiteral,
+          );
+          hostCache[host] = ipv6Blocked;
+          if (ipv6Blocked != 0) {
+            if (firstBlockedReason == 0) firstBlockedReason = ipv6Blocked;
+            continue;
           }
         }
-      }
-      if (!checkedMirror) {
-        final url = VideoUtils.getCdnUrl(
-          playUrls,
-          defaultCDNService: cdn,
-          isAudio: isAudio,
-        );
-        final (finalUrl, host, blocked) = await _evalCandidate(
-          url,
-          flags,
-          localPrefix,
-          checkIpv6FirstHop,
-          checkIpv6OnRedirect,
-          runProbe,
-          hostCache,
-        );
-        if (finalUrl != null) {
-          if (firstBlockedReason == 0 && finalUrl == url) return null;
-          return (
-            url: finalUrl,
-            cdnIndex: i,
-            cdn: cdn,
-            host: finalUrl == url ? host : (extractHost(finalUrl) ?? host),
-            blockedPrefix: firstBlockedReason,
-            switchedCdn: i != startCdnIndex,
+        var finalUrl = url;
+        if (runProbe) {
+          final (resolvedUrl, redirectBlocked, _) = await _probeRedirect(
+            url,
+            host,
+            localPrefix,
+            probeCheckStatic,
+            checkIpv6OnRedirect,
+            hostCache,
           );
+          if (redirectBlocked != 0) {
+            hostCache[host] = redirectBlocked;
+            if (firstBlockedReason == 0) firstBlockedReason = redirectBlocked;
+            continue;
+          }
+          if (useRedirect && resolvedUrl != null) {
+            finalUrl = resolvedUrl;
+          }
         }
-        if (firstBlockedReason == 0 && blocked != 0) {
-          firstBlockedReason = blocked;
-        }
+        if (firstBlockedReason == 0 && finalUrl == url) return null;
+        return (
+          url: finalUrl,
+          cdnIndex: i,
+          cdn: cdn,
+          host: finalUrl == url ? host : (extractHost(finalUrl) ?? host),
+          blockedPrefix: firstBlockedReason,
+          switchedCdn: i != startCdnIndex,
+        );
       }
     }
 
