@@ -348,7 +348,7 @@ abstract final class SettingBoxKey {
       cellularQualityMode = 'cellularQualityMode',
       cellularQualityMatch = 'cellularQualityMatch',
       cellularQualityJudgeMode = 'cellularQualityJudgeMode',
-      cellularDownstreamThresholdMbps = 'cellularDownstreamThresholdMbps',
+      cellularDownstreamThresholdKbps = 'cellularDownstreamThresholdKbps',
       cellularDbmThreshold = 'cellularDbmThreshold',
       cellularSignalLevelThreshold = 'cellularSignalLevelThreshold',
       backupParts = 'backupParts',
@@ -479,7 +479,10 @@ abstract final class SettingBoxKey {
       nodeGuardProbeTimeoutBlock = 'nodeGuardProbeTimeoutBlock',
       nodeGuardDirectHostCache = 'nodeGuardDirectHostCache',
       nodeGuardCacheAudit = 'nodeGuardCacheAudit',
-      nodeGuardToastMode = 'nodeGuardToastMode';
+      nodeGuardToastMode = 'nodeGuardToastMode',
+      dolbyForcePassthrough = 'dolbyForcePassthrough',
+      dolbyExternalGuide = 'dolbyExternalGuide',
+      shareFooterPromo = 'shareFooterPromo';
 }
 
 abstract final class LocalCacheKey {

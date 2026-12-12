@@ -63,6 +63,11 @@ on:
         required: false
         default: ""
         type: string
+      publish_at:
+        description: "定时发布时间（0000-2359；2400 = 立即发布）"
+        required: false
+        default: "2400"
+        type: string
 
 permissions:
   contents: read
@@ -79,6 +84,7 @@ jobs:
       mac_ts: ${{ steps.check.outputs.mac_ts }}
       ios_ts: ${{ steps.check.outputs.ios_ts }}
       is_release: ${{ steps.check.outputs.is_release }}
+      publish_epoch: ${{ steps.check.outputs.publish_epoch }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -94,12 +100,20 @@ jobs:
           BUILD_ANDROID: ${{ inputs.build_android }}
           BUILD_WIN_X64: ${{ inputs.build_win_x64 }}
           BUILD_WIN_X64_PORTABLE: ${{ inputs.build_win_x64_portable }}
+          PUBLISH_AT: ${{ inputs.publish_at }}
+          ENV_ADMIN_TOKEN: ${{ secrets.SCHEDULE_RELEASE_TOKEN }}
           GH_TOKEN: ${{ github.token }}
         run: |
           $ErrorActionPreference = 'Stop'
 
           if ($env:BUILD_NUMBER -notmatch '^(0|[1-9][0-9]*)$') {
             Write-Host 'Build number 必须是 0 或正整数。'
+            exit 1
+          }
+
+          $publishAt = if ($null -eq $env:PUBLISH_AT) { '' } else { $env:PUBLISH_AT.Trim() }
+          if ($publishAt -notmatch '^([01][0-9][0-5][0-9]|2[0-3][0-5][0-9]|2400)$') {
+            Write-Host '定时发布时间必须是武汉时间 0000-2359，或 2400（立即发布）。'
             exit 1
           }
 
@@ -150,6 +164,26 @@ jobs:
           $iosTs = $cst.ToString('yyMMdd-HHmmss')
           "mac_ts=$macTs" >> $env:GITHUB_OUTPUT
           "ios_ts=$iosTs" >> $env:GITHUB_OUTPUT
+          $publishEpoch = 0
+          if ($isRelease -and $publishAt -ne '2400') {
+            if ([string]::IsNullOrWhiteSpace($env:ENV_ADMIN_TOKEN)) {
+              Write-Host '已设置定时发布，仓库尚未配置 SCHEDULE_RELEASE_TOKEN 密钥。'
+              exit 1
+            }
+            $target = [DateTimeOffset]::new(
+              $cst.Year, $cst.Month, $cst.Day,
+              [int]$publishAt.Substring(0, 2),
+              [int]$publishAt.Substring(2, 2),
+              0,
+              [TimeSpan]::FromHours(8)
+            )
+            if ($target -le $cst) {
+              $target = $target.AddDays(1)
+            }
+            $publishEpoch = $target.ToUnixTimeSeconds()
+            Write-Host "已锁定定时发布时间：$($target.ToString('yyyy-MM-dd HH:mm:ss')) (UTC+8)"
+          }
+          "publish_epoch=$publishEpoch" >> $env:GITHUB_OUTPUT
           exit 0
 
   android:
@@ -967,6 +1001,8 @@ jobs:
         (needs.win_arm64.result == 'success' || needs.win_arm64.result == 'skipped')
       }}
     runs-on: windows-latest
+    outputs:
+      pending_publish: ${{ steps.publish.outputs.pending }}
     permissions:
       contents: write
     steps:
@@ -1154,10 +1190,13 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: 创建并发布 Release
+        id: publish
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.tag }}
+          PUBLISH_EPOCH: ${{ needs.validate.outputs.publish_epoch }}
+          ENV_ADMIN_TOKEN: ${{ secrets.SCHEDULE_RELEASE_TOKEN }}
         run: |
           $ErrorActionPreference = 'Stop'
           $assets = @(Get-ChildItem -Path 'release-assets' -File -Recurse | ForEach-Object { $_.FullName })
@@ -1176,7 +1215,55 @@ jobs:
             @assets
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-          & gh release edit $env:TAG `
-            --repo 'ucxn/Bili.Libre.Speed' `
-            --draft=false
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $targetEpoch = [long]$env:PUBLISH_EPOCH
+          $remaining = $targetEpoch - [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+          if ($targetEpoch -gt 0 -and $remaining -gt 240) {
+            $waitMinutes = [int][Math]::Floor(($remaining - 180) / 60)
+            $headers = @{
+              Authorization          = "Bearer $($env:ENV_ADMIN_TOKEN)"
+              Accept                 = 'application/vnd.github+json'
+              'X-GitHub-Api-Version' = '2022-11-28'
+              'User-Agent'           = 'PiliBro-CI'
+            }
+            Invoke-RestMethod `
+              -Uri "https://api.github.com/repos/$($env:GITHUB_REPOSITORY)/environments/scheduled-release" `
+              -Method Put `
+              -Headers $headers `
+              -ContentType 'application/json' `
+              -Body (@{ wait_timer = $waitMinutes } | ConvertTo-Json -Compress) | Out-Null
+            'pending=true' >> $env:GITHUB_OUTPUT
+            Write-Host "草稿已创建，等待计时器设为 $waitMinutes 分钟（提前约 3 分钟唤醒精准公开）。"
+          } else {
+            if ($targetEpoch -gt 0 -and $remaining -gt 0) {
+              Write-Host "距定时发布仅剩 $remaining 秒，等待后直接公开。"
+              Start-Sleep -Seconds $remaining
+            }
+            & gh release edit $env:TAG `
+              --repo 'ucxn/Bili.Libre.Speed' `
+              --draft=false
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+
+  publish_scheduled:
+    name: 定时公开 Release
+    needs: [validate, release]
+    if: needs.release.outputs.pending_publish == 'true'
+    runs-on: ubuntu-latest
+    environment: scheduled-release
+    permissions:
+      contents: write
+    steps:
+      - name: 等待至目标时刻并公开
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          TARGET_EPOCH: ${{ needs.validate.outputs.publish_epoch }}
+        run: |
+          set -euo pipefail
+          rem=$(( TARGET_EPOCH - $(date +%s) ))
+          if (( rem > 0 )); then
+            echo "距目标时刻还有 ${rem} 秒，等待中..."
+            sleep "$rem"
+          fi
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false

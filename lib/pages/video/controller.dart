@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io' show Platform;
 import 'dart:math' show min;
 import 'dart:ui';
 
@@ -61,6 +62,7 @@ import 'package:PiliBro/services/playback_stats_service.dart';
 import 'package:PiliBro/services/rcmd_report.dart';
 import 'package:PiliBro/utils/accounts.dart';
 import 'package:PiliBro/utils/audio_first_mode.dart';
+import 'package:PiliBro/utils/connectivity_utils.dart';
 import 'package:PiliBro/utils/cross_isp_ipv6.dart';
 import 'package:PiliBro/utils/extension/context_ext.dart';
 import 'package:PiliBro/utils/extension/iterable_ext.dart';
@@ -129,6 +131,8 @@ class VideoDetailController extends GetxController
   // 请求返回的视频信息
   late PlayUrlModel data;
   final RxBool videoState = false.obs;
+  final RxBool showDolbyGuide = false.obs;
+  static bool sessionDownloadAction = false;
   // Computed once per opened stream (onInit) and shared by the intro and the
   // comment header; null while no stream is open.
   final streamInfo = Rxn<({String? current, List<String> others})>();
@@ -304,7 +308,6 @@ class VideoDetailController extends GetxController
   // 预设的解码格式
   late List<VideoDecodeFormatType> preferCodecs =
       plPlayerController.cachePreferCodecs ?? Pref.preferCodecs;
-  bool _pendingNetworkRefresh = false;
 
   bool get showReply => isUgc
       ? plPlayerController.showVideoReply
@@ -930,7 +933,7 @@ class VideoDetailController extends GetxController
     playedTime = plPlayerController.videoPlayerController?.state.position;
     plPlayerController
       ..isBuffering.value = false
-      ..buffered.value = 0;
+      ..resetBuffered();
 
     firstVideo = findVideoByQa(currentVideoQa.code, setCodecs: true);
     videoUrl = _getCdnUrl(firstVideo.playUrls);
@@ -991,7 +994,6 @@ class VideoDetailController extends GetxController
       _sessionBlockedHosts.clear();
       _sessionBlockedGen = gen;
     }
-    final hostCache = Map<String, int>.of(_sessionBlockedHosts);
     if (data.dash != null) {
       final audioList = data.dash?.audio;
       AudioItem? currentAudio;
@@ -1018,7 +1020,7 @@ class VideoDetailController extends GetxController
         firstVideo.playUrls,
         cdnPriority: _cdnPriority,
         startCdnIndex: _cdnIndex,
-        hostCache: hostCache,
+        hostCache: _sessionBlockedHosts,
       );
       final CrossIspPickResult? videoPick;
       CrossIspPickResult? audioPick;
@@ -1029,7 +1031,7 @@ class VideoDetailController extends GetxController
             currentAudio.playUrls,
             cdnPriority: _cdnPriority,
             startCdnIndex: _cdnIndex,
-            hostCache: hostCache,
+            hostCache: _sessionBlockedHosts,
             isAudio: true,
           ),
         ).wait;
@@ -1053,7 +1055,7 @@ class VideoDetailController extends GetxController
                 currentAudio.playUrls,
                 cdnPriority: _cdnPriority,
                 startCdnIndex: _cdnIndex,
-                hostCache: hostCache,
+                hostCache: _sessionBlockedHosts,
                 isAudio: true,
               );
               if (audioPick?.url case final pickedAudio?) {
@@ -1091,7 +1093,7 @@ class VideoDetailController extends GetxController
         data.durl!.single.playUrls,
         cdnPriority: _cdnPriority,
         startCdnIndex: _cdnIndex,
-        hostCache: hostCache,
+        hostCache: _sessionBlockedHosts,
       );
       if (pick != null) {
         if (pick.url case final pickedUrl?) {
@@ -1113,17 +1115,15 @@ class VideoDetailController extends GetxController
         }
       }
     }
-    for (final entry in hostCache.entries) {
-      if (entry.value != 0) _sessionBlockedHosts[entry.key] = entry.value;
-    }
   }
 
   Future<void> playerInit({
     bool? autoplay,
     AutoFullscreenMode autoFullScreen = .off,
   }) async {
-    plPlayerController.onNetworkPolicyChanged = _onNetworkPolicyChanged;
-    plPlayerController.onCdnFallback = _fallbackCdn;
+    plPlayerController
+      ..onWeakWifiReload = _reloadForWeakWifi
+      ..onCdnFallback = _fallbackCdn;
     if (!isFileSource && CrossIspIpv6.active) {
       final initCid = cid.value;
       await _applyCrossIspIpv6Guard();
@@ -1176,6 +1176,26 @@ class VideoDetailController extends GetxController
       );
     }
 
+    final isDolby =
+        !isFileSource && currentVideoQa.value == VideoQuality.dolbyVision;
+    if ((isDolby && Pref.dolbyExternalGuide) != showDolbyGuide.value) {
+      showDolbyGuide.value = isDolby && Pref.dolbyExternalGuide;
+    }
+    if (showDolbyGuide.value && showReply && tabCtr.index != 0) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!isClosed && showDolbyGuide.value && tabCtr.index != 0) {
+          tabCtr.animateTo(0);
+        }
+      });
+    }
+    final forceEmbed =
+        isDolby &&
+        Platform.isAndroid &&
+        Pref.dolbyForcePassthrough &&
+        !plPlayerController.mediacodecEmbed;
+    if (forceEmbed != plPlayerController.dolbyPassthrough) {
+      videoState.value = false;
+    }
     await plPlayerController.setDataSource(
       isFileSource
           ? FileSource(
@@ -1218,6 +1238,7 @@ class VideoDetailController extends GetxController
       volume: volume,
       rotate: _rotate,
       autoFullScreen: autoFullScreen,
+      forceEmbed: forceEmbed,
     );
 
     if (isClosed) return;
@@ -1308,7 +1329,7 @@ class VideoDetailController extends GetxController
   Volume? volume;
 
   Future<void> _syncNetworkProfile() async {
-    final profile = await plPlayerController.resolveNetworkProfile();
+    final profile = await ConnectivityUtils.resolveForPlayback();
     final previous = plPlayerController.playbackNetworkProfile;
     plPlayerController.applyNetworkProfile(
       profile,
@@ -1320,34 +1341,25 @@ class VideoDetailController extends GetxController
     preferCodecs = plPlayerController.effectivePreferCodecs;
   }
 
-  Future<void> _onNetworkPolicyChanged(NetworkPolicyChange change) async {
+  Future<void> _reloadForWeakWifi(NetworkProfile profile) async {
     if (isFileSource ||
         isClosed ||
-        plPlayerController.isResolvingNetworkProfile) {
+        isQuerying ||
+        currentVideoQa.value == null ||
+        data.dash == null) {
       return;
     }
     plPlayerController.applyNetworkProfile(
-      change.profile,
-      resetSessionPreferences: change.reason == NetworkPolicyReason.network,
-      refreshPeakPreferences: change.reason == NetworkPolicyReason.peak,
+      profile,
+      resetSessionPreferences: true,
     );
-    _resetCdnPriority(change.profile);
+    _resetCdnPriority(profile);
     preferCodecs = plPlayerController.effectivePreferCodecs;
-    if (change.reason == NetworkPolicyReason.peak) return;
-    if (isQuerying || currentVideoQa.value == null || data.dash == null) {
-      _pendingNetworkRefresh = true;
-      return;
-    }
-    await _reloadForNetworkPolicy();
-  }
-
-  Future<void> _reloadForNetworkPolicy() async {
-    _pendingNetworkRefresh = false;
     final wasPlaying = plPlayerController.playerStatus.isPlaying;
     playedTime = plPlayerController.videoPlayerController?.state.position;
     plPlayerController
       ..isBuffering.value = false
-      ..buffered.value = 0;
+      ..resetBuffered();
     _selectPreferredStreams();
     await playerInit(autoplay: wasPlaying);
   }
@@ -1497,8 +1509,6 @@ class VideoDetailController extends GetxController
     }
     isQuerying = true;
     final id = _queryId;
-    var hasDashResponse = false;
-    plPlayerController.onNetworkPolicyChanged = _onNetworkPolicyChanged;
     try {
       if (plPlayerController.enableSponsorBlock && isBlock && !fromReset) {
         querySponsorBlock(bvid: bvid, cid: cid.value);
@@ -1584,8 +1594,6 @@ class VideoDetailController extends GetxController
           return;
         }
 
-        hasDashResponse = true;
-        _pendingNetworkRefresh = false;
         preferCodecs = plPlayerController.effectivePreferCodecs;
         _selectPreferredStreams();
         unawaited(
@@ -1613,9 +1621,6 @@ class VideoDetailController extends GetxController
     } finally {
       if (id == _queryId) {
         isQuerying = false;
-        if (_pendingNetworkRefresh && hasDashResponse) {
-          await _reloadForNetworkPolicy();
-        }
       }
     }
   }
@@ -1922,7 +1927,9 @@ class VideoDetailController extends GetxController
 
   @override
   void onClose() {
-    plPlayerController.onCdnFallback = null;
+    plPlayerController
+      ..onWeakWifiReload = null
+      ..onCdnFallback = null;
     PlaybackStatsService.endVisit();
     PlaybackStatsService.endMediaIfMatches(
       isLive: false,
@@ -2133,6 +2140,7 @@ class VideoDetailController extends GetxController
   }
 
   Future<void> onDownload(BuildContext context) async {
+    sessionDownloadAction = true;
     VideoDetailData? videoDetail;
     List<ugc.BaseEpisodeItem>? episodes;
     PgcInfoModel? pgcItem;

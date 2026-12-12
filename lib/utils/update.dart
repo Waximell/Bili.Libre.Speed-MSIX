@@ -333,7 +333,10 @@ abstract final class Update {
   }
 
   // 检查更新
-  static Future<void> checkUpdate([bool isAuto = true]) async {
+  static Future<void> checkUpdate([
+    bool isAuto = true,
+    bool includePrerelease = false,
+  ]) async {
     if (kDebugMode) return;
     SmartDialog.dismiss();
     try {
@@ -341,11 +344,14 @@ abstract final class Update {
         headers: {'user-agent': BrowserUa.mob},
         extra: {'account': const NoAccount()},
       );
-      // 带 Latest 标签的正式版；没有（比如只剩预发布）时 GitHub 返回 404，退回列表第一项
-      final latest = await Request().get('${Api.latestApp}/latest', options: options);
-      dynamic data = latest.data is Map && latest.data['tag_name'] != null
-          ? latest.data
-          : null;
+      dynamic data;
+      if (!includePrerelease) {
+        // 带 Latest 标签的正式版；没有（比如只剩预发布）时 GitHub 返回 404，退回列表第一项
+        final latest = await Request().get('${Api.latestApp}/latest', options: options);
+        if (latest.data is Map && latest.data['tag_name'] != null) {
+          data = latest.data;
+        }
+      }
       if (data == null) {
         final res = await Request().get(Api.latestApp, options: options);
         if (res.data is! List || res.data.isEmpty) {
@@ -422,7 +428,7 @@ abstract final class Update {
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Text(
-                                  '${data['tag_name']}',
+                                  '${data['tag_name']}${data['prerelease'] == true ? '（预发布）' : ''}',
                                   style: const TextStyle(fontSize: 20),
                                 ),
                                 const SizedBox(height: 8),

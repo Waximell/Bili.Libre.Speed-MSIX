@@ -370,7 +370,6 @@ class _VolumeTrackPainter extends CustomPainter {
   final double normalFill;
   final double boostFill;
   final double unitRatio;
-  final double _trackWidth = 4.0;
   final bool hasBoost;
   final bool dragging;
   final Color primaryColor;
@@ -379,12 +378,14 @@ class _VolumeTrackPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final cx = size.width * 0.5;
+    final left = cx - 2.0;
+    final right = cx + 2.0;
     final h = size.height;
-    final r = Radius.circular(_trackWidth * 0.5);
+    const r = Radius.circular(2.0);
 
     // 底层轨道
     final bgRect = RRect.fromRectAndRadius(
-      Rect.fromLTRB(cx - _trackWidth * 0.5, 0, cx + _trackWidth * 0.5, h),
+      Rect.fromLTRB(left, 0, right, h),
       r,
     );
     canvas.drawRRect(bgRect, Paint()..color = Colors.white24);
@@ -393,7 +394,7 @@ class _VolumeTrackPainter extends CustomPainter {
     if (normalFill > 0) {
       final top = h * (1.0 - normalFill);
       final fillRect = RRect.fromRectAndRadius(
-        Rect.fromLTRB(cx - _trackWidth * 0.5, top, cx + _trackWidth * 0.5, h),
+        Rect.fromLTRB(left, top, right, h),
         r,
       );
       canvas.drawRRect(fillRect, Paint()..color = primaryColor);
@@ -404,12 +405,7 @@ class _VolumeTrackPainter extends CustomPainter {
       final bottom = h * (1.0 - unitRatio);
       final top = h * (1.0 - unitRatio - boostFill);
       final boostRect = RRect.fromRectAndRadius(
-        Rect.fromLTRB(
-          cx - _trackWidth * 0.5,
-          top,
-          cx + _trackWidth * 0.5,
-          bottom,
-        ),
+        Rect.fromLTRB(left, top, right, bottom),
         r,
       );
       canvas.drawRRect(boostRect, Paint()..color = boostColor);

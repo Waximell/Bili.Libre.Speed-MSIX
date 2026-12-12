@@ -691,9 +691,9 @@ abstract final class Pref {
   static int get cellularQualityJudgeMode =>
       _setting.get(SettingBoxKey.cellularQualityJudgeMode, defaultValue: 3);
 
-  static int get cellularDownstreamThresholdMbps => _setting.get(
-    SettingBoxKey.cellularDownstreamThresholdMbps,
-    defaultValue: 100,
+  static int get cellularDownstreamThresholdKbps => _setting.get(
+    SettingBoxKey.cellularDownstreamThresholdKbps,
+    defaultValue: 100000,
   );
 
   static int get cellularDbmThreshold =>
@@ -766,11 +766,25 @@ abstract final class Pref {
     return CDNService.backupUrl;
   }
 
+  static List<CDNService>? _cdnServices;
+  static List<CDNService>? _cdnServicesCellular;
+
   static List<CDNService> get defaultCDNServices =>
-      _readCDNServices(SettingBoxKey.CDNServices);
+      _cdnServices ??= _readCDNServices(SettingBoxKey.CDNServices);
 
   static List<CDNService> get defaultCDNServicesCellular =>
-      _readCDNServices(SettingBoxKey.CDNServicesCellular);
+      _cdnServicesCellular ??= _readCDNServices(
+        SettingBoxKey.CDNServicesCellular,
+      );
+
+  static void setCDNServices(bool cellular, List<CDNService> services) {
+    final frozen = List<CDNService>.unmodifiable(services);
+    if (cellular) {
+      _cdnServicesCellular = frozen;
+    } else {
+      _cdnServices = frozen;
+    }
+  }
 
   static List<CDNService> _readCDNServices(String key) {
     if (_setting.get(key) case final List stored) {
@@ -783,10 +797,10 @@ abstract final class Pref {
           }
         }
       }
-      if (result.isNotEmpty) return result;
+      if (result.isNotEmpty) return List<CDNService>.unmodifiable(result);
     }
     final legacy = defaultCDNService;
-    return [
+    return List<CDNService>.unmodifiable([
       legacy,
       for (final cdn in const [
         CDNService.backupUrl,
@@ -796,7 +810,7 @@ abstract final class Pref {
         CDNService.hw,
       ])
         if (cdn != legacy) cdn,
-    ];
+    ]);
   }
 
   static String get banWordForRecommend =>
@@ -2044,5 +2058,20 @@ abstract final class Pref {
   static int get nodeGuardToastMode => _setting.get(
     SettingBoxKey.nodeGuardToastMode,
     defaultValue: 2,
+  );
+
+  static bool get dolbyForcePassthrough => _setting.get(
+    SettingBoxKey.dolbyForcePassthrough,
+    defaultValue: true,
+  );
+
+  static bool get dolbyExternalGuide => _setting.get(
+    SettingBoxKey.dolbyExternalGuide,
+    defaultValue: true,
+  );
+
+  static bool get shareFooterPromo => _setting.get(
+    SettingBoxKey.shareFooterPromo,
+    defaultValue: true,
   );
 }

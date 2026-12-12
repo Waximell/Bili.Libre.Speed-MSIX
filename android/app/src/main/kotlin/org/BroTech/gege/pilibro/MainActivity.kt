@@ -4,8 +4,10 @@ import android.annotation.TargetApi
 import android.app.UiModeManager
 import android.content.Context
 import android.content.ComponentName
+import android.content.BroadcastReceiver
 import android.content.ClipData
 import android.content.Intent
+import android.content.IntentFilter
 import androidx.core.content.FileProvider
 import java.io.File
 import android.content.pm.ActivityInfo
@@ -15,7 +17,9 @@ import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.BitmapFactory
 import android.graphics.drawable.Icon
+import android.net.Uri
 import android.os.Build
+import android.telephony.SubscriptionManager
 import android.telephony.TelephonyManager
 import android.os.Bundle
 import android.provider.Settings
@@ -31,6 +35,8 @@ import java.util.function.IntConsumer
 class MainActivity : AudioServiceActivity() {
     private var proposedRotationSink: EventChannel.EventSink? = null
     private var proposedRotationListener: IntConsumer? = null
+    private var defaultDataSubReceiver: BroadcastReceiver? = null
+    private var lastDefaultDataSubId = -1
     private var localNetworkResult: MethodChannel.Result? = null
 
     companion object {
@@ -88,6 +94,40 @@ class MainActivity : AudioServiceActivity() {
                 }
             })
 
+        EventChannel(flutterEngine.dartExecutor.binaryMessenger, "pilibro/default_data_sub")
+            .setStreamHandler(object : EventChannel.StreamHandler {
+                override fun onListen(arguments: Any?, events: EventChannel.EventSink) {
+                    stopDefaultDataSub()
+                    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return
+                    lastDefaultDataSubId = SubscriptionManager.getDefaultDataSubscriptionId()
+                    defaultDataSubReceiver = object : BroadcastReceiver() {
+                        @android.annotation.SuppressLint("NewApi")
+                        override fun onReceive(context: Context, intent: Intent) {
+                            if (isInitialStickyBroadcast) return
+                            val subId = SubscriptionManager.getDefaultDataSubscriptionId()
+                            if (subId == SubscriptionManager.INVALID_SUBSCRIPTION_ID || subId == lastDefaultDataSubId) return
+                            lastDefaultDataSubId = subId
+                            events.success(subId)
+                        }
+                    }
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        registerReceiver(
+                            defaultDataSubReceiver,
+                            IntentFilter("android.intent.action.ACTION_DEFAULT_DATA_SUBSCRIPTION_CHANGED"),
+                            Context.RECEIVER_EXPORTED,
+                        )
+                    } else {
+                        @Suppress("UnspecifiedRegisterReceiverFlag")
+                        registerReceiver(
+                            defaultDataSubReceiver,
+                            IntentFilter("android.intent.action.ACTION_DEFAULT_DATA_SUBSCRIPTION_CHANGED"),
+                        )
+                    }
+                }
+
+                override fun onCancel(arguments: Any?) = stopDefaultDataSub()
+            })
+
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "pilibro/desktop_icon")
             .setMethodCallHandler { call, result ->
                 when (call.method) {
@@ -143,6 +183,25 @@ class MainActivity : AudioServiceActivity() {
                             result.error("INSTALLER_ERROR", e.message, null)
                         }
                     }
+                    "openExternalApp" -> {
+                        val pkg = call.argument<String>("package")
+                        val url = call.argument<String>("url")
+                        if (pkg.isNullOrEmpty() || url.isNullOrEmpty()) {
+                            result.success(false)
+                        } else {
+                            try {
+                                startActivity(
+                                    Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                                        setPackage(pkg)
+                                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    },
+                                )
+                                result.success(true)
+                            } catch (_: Throwable) {
+                                result.success(false)
+                            }
+                        }
+                    }
                     else -> result.notImplemented()
                 }
             }
@@ -190,6 +249,11 @@ class MainActivity : AudioServiceActivity() {
         }
         proposedRotationListener = null
         proposedRotationSink = null
+    }
+
+    private fun stopDefaultDataSub() {
+        defaultDataSubReceiver?.let { unregisterReceiver(it) }
+        defaultDataSubReceiver = null
     }
 
     @Suppress("DEPRECATION")
@@ -268,6 +332,7 @@ class MainActivity : AudioServiceActivity() {
 
     override fun onDestroy() {
         stopProposedRotation()
+        stopDefaultDataSub()
         stopService(Intent(this, com.ryanheise.audioservice.AudioService::class.java))
         super.onDestroy()
     }

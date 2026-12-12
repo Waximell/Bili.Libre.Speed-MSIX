@@ -4,6 +4,7 @@ import 'dart:math';
 
 import 'package:PiliBro/common/assets.dart';
 import 'package:PiliBro/common/style.dart';
+import 'package:PiliBro/http/constants.dart';
 import 'package:PiliBro/common/widgets/custom_icon.dart';
 import 'package:PiliBro/common/widgets/flutter/pop_scope.dart';
 import 'package:PiliBro/common/widgets/image/network_img_layer.dart';
@@ -80,6 +81,7 @@ import 'package:PiliBro/utils/mobile_observer.dart';
 import 'package:PiliBro/utils/num_utils.dart';
 import 'package:PiliBro/utils/page_utils.dart';
 import 'package:PiliBro/utils/platform_utils.dart';
+import 'package:PiliBro/utils/share_utils.dart';
 import 'package:PiliBro/utils/storage.dart';
 import 'package:PiliBro/utils/storage_key.dart';
 import 'package:PiliBro/utils/storage_pref.dart';
@@ -87,7 +89,7 @@ import 'package:PiliBro/utils/theme_utils.dart';
 import 'package:collection/collection.dart' show IterableExtension;
 import 'package:extended_nested_scroll_view/extended_nested_scroll_view.dart';
 import 'package:flutter/foundation.dart' show kDebugMode, clampDouble;
-import 'package:flutter/services.dart' show KeyDownEvent, LogicalKeyboardKey;
+import 'package:flutter/services.dart' show KeyDownEvent, LogicalKeyboardKey, MethodChannel;
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:get/get.dart';
@@ -2042,6 +2044,42 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
     );
   }
 
+  Future<void> _openInOfficialBilibili() async {
+    plPlayerController?.pause();
+    final String url;
+    if (videoDetailController.isUgc) {
+      final pages = videoDetailController.ugcIntroCtr.videoDetail.value.pages;
+      final idx = pages?.indexWhere(
+        (e) => e.cid == videoDetailController.cid.value,
+      );
+      url = ShareUtils.videoUrl(
+        'av${videoDetailController.aid}',
+        idx != null && idx > 0 ? idx + 1 : null,
+      );
+    } else {
+      url =
+          '${HttpString.baseUrl}/bangumi/play/ep${videoDetailController.epId}';
+    }
+    if (Platform.isAndroid) {
+      final ok = await const MethodChannel('pilibro/device')
+          .invokeMethod<bool>('openExternalApp', {
+            'package': 'tv.danmaku.bili',
+            'url': url,
+          });
+      if (ok != true) {
+        SmartDialog.showToast('未找到哔哩哔哩官方客户端');
+      }
+    } else if (Platform.isIOS) {
+      PageUtils.launchURL(
+        videoDetailController.isUgc
+            ? 'bilibili://video/${videoDetailController.aid}'
+            : url,
+      );
+    } else {
+      PageUtils.launchURL(url);
+    }
+  }
+
   Widget videoIntro({
     double? width,
     double? height,
@@ -2060,6 +2098,48 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
           : null,
       physics: !needCtr ? platformAlwaysClampingPhysics : null,
       slivers: [
+        SliverToBoxAdapter(
+          child: Obx(
+            () => videoDetailController.showDolbyGuide.value
+                ? Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+                    child: Material(
+                      color: colorScheme.secondaryContainer,
+                      borderRadius: const BorderRadius.all(Radius.circular(10)),
+                      clipBehavior: Clip.hardEdge,
+                      child: InkWell(
+                        onTap: _openInOfficialBilibili,
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 8,
+                          ),
+                          child: Row(
+                            spacing: 8,
+                            children: [
+                              Icon(
+                                Icons.open_in_new_rounded,
+                                size: 16,
+                                color: colorScheme.onSecondaryContainer,
+                              ),
+                              Expanded(
+                                child: Text(
+                                  '当前为杜比视界，点击打开原版 B 站',
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    color: colorScheme.onSecondaryContainer,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  )
+                : const SizedBox.shrink(),
+          ),
+        ),
         if (videoDetailController.isUgc) ...[
           UgcIntroPanel(
             key: videoIntroKey,
