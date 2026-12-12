@@ -41,7 +41,7 @@ class _SponsorBlockPageState extends State<SponsorBlockPage> {
   final List<Color> _blockColor = Pref.blockColor;
   String _userId = Pref.blockUserID;
   bool _blockToast = Pref.blockToast;
-  String _blockServer = Pref.blockServer;
+  String _blockServer = AccountManager.blockServer;
   bool _blockTrack = Pref.blockTrack;
   final _serverStatus = Rxn<bool>();
   final _userInfo = LoadingState<UserInfo>.loading().obs;
@@ -332,6 +332,8 @@ class _SponsorBlockPageState extends State<SponsorBlockPage> {
                     _blockServer = HttpString.sponsorBlockBaseUrl;
                     setting.put(SettingBoxKey.blockServer, _blockServer);
                     AccountManager.blockServer = _blockServer;
+                    _checkServerStatus();
+                    _getUserInfo();
                     (context as Element).markNeedsBuild();
                   },
                   child: const Text('重置'),
@@ -347,8 +349,13 @@ class _SponsorBlockPageState extends State<SponsorBlockPage> {
                 ),
                 TextButton(
                   onPressed: () {
+                    var value = _textController.text.trim();
+                    while (value.endsWith('/')) {
+                      value = value.substring(0, value.length - 1);
+                    }
                     Get.back();
-                    _blockServer = _textController.text;
+                    if (value.isEmpty) return;
+                    _blockServer = value;
                     setting.put(SettingBoxKey.blockServer, _blockServer);
                     AccountManager.blockServer = _blockServer;
                     _checkServerStatus();

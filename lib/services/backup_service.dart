@@ -4,13 +4,13 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:PiliBro/pages/mine/controller.dart';
+import 'package:PiliBro/services/audio_log_service.dart';
 import 'package:PiliBro/services/backup_seal.dart';
 import 'package:PiliBro/services/brotech_scripts.dart';
 import 'package:PiliBro/services/comment_helper_service.dart';
 import 'package:PiliBro/services/playback_archive_service.dart';
 import 'package:PiliBro/services/playback_stats_service.dart';
 import 'package:PiliBro/services/traffic_stats_service.dart';
-import 'package:PiliBro/services/audio_log_service.dart';
 import 'package:PiliBro/services/watch_log_service.dart';
 import 'package:PiliBro/utils/accounts.dart';
 import 'package:PiliBro/utils/accounts/account.dart';
@@ -508,7 +508,6 @@ abstract final class BackupService {
     Future<Set<BackupPart>?> Function(Map manifest) choose,
     Future<String?> Function(bool retry) password,
   ) async {
-    // 上游 PiliPlus 的设置备份没有 parts 外壳，内容就是 {setting, video}，
     // 和本项目的设置部分一模一样，只需套上外壳。只导入兼容，导出不兼容。
     if (!json.containsKey('parts')) {
       json = {

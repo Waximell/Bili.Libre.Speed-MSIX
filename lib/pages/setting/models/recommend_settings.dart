@@ -110,7 +110,7 @@ List<SettingsModel> get recommendSettings => [
   const SwitchModel(
     title: '评论区自报旧版 HD 客户端',
     subtitle:
-        '评论、楼中楼、查看对话的请求自报 HD 2.0.1（与 PiliPlus 相同），楼中楼才会显示「回复 @某人 :」；'
+        '评论、楼中楼、查看对话的请求自报 HD 2.0.1（与 Plus 相同），楼中楼才会显示「回复 @某人 :」；'
         '其他请求的身份不变。评论加载出错或要求验证时可以关掉试试',
     leading: Icon(Icons.forum_outlined),
     setKey: SettingBoxKey.replyLegacyIdentity,

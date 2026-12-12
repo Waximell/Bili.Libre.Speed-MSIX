@@ -17,7 +17,7 @@ abstract final class GrpcHeaders {
   );
 
   // 新版本客户端拿到的楼中楼正文不再带「回复 @某人 :」，靠客户端自己拼。
-  // 评论接口照 PiliPlus 自报 HD 2.0.1，让服务器把前缀写回正文
+  // 评论接口照 PiliX 自报 HD 2.0.1，让服务器把前缀写回正文
   static bool replyLegacy = Pref.replyLegacyIdentity;
   static const _replyBuild = 2001100;
   static const _replyVersion = '2.0.1';

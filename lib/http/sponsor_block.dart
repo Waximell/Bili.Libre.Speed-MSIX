@@ -9,6 +9,7 @@ import 'package:PiliBro/models/common/sponsor_block/post_segment_model.dart';
 import 'package:PiliBro/models/common/sponsor_block/segment_type.dart';
 import 'package:PiliBro/models_new/sponsor_block/segment_item.dart';
 import 'package:PiliBro/models_new/sponsor_block/user_info.dart';
+import 'package:PiliBro/utils/accounts/account_manager/account_mgr.dart';
 import 'package:PiliBro/utils/bili_device.dart';
 import 'package:PiliBro/utils/storage_pref.dart';
 import 'package:PiliBro/utils/utils.dart';
@@ -17,7 +18,7 @@ import 'package:flutter/foundation.dart' show kDebugMode;
 
 /// https://github.com/hanydd/BilibiliSponsorBlock/wiki/API
 abstract final class SponsorBlock {
-  static String get blockServer => Pref.blockServer;
+  static String get blockServer => AccountManager.blockServer;
   static final options = Options(
     followRedirects: true,
     // https://github.com/hanydd/BilibiliSponsorBlock/wiki/API#1-%E5%85%AC%E7%94%A8%E5%8F%82%E6%95%B0
