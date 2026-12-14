@@ -2000,10 +2000,7 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
                 event.logicalKey != LogicalKeyboardKey.gameButtonSelect)) {
           return .ignored;
         }
-        if (GStorage.setting.get(
-          SettingBoxKey.playerConfirmFullscreen,
-          defaultValue: false,
-        )) {
+        if (Pref.playerConfirmFullscreen) {
           final controller = videoDetailController.plPlayerController;
           if (isFullScreen && controller.controlsLock.value) {
             controller
@@ -2481,7 +2478,7 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
     }
   }
 
-  void onShowMemberPage(int? mid) {
+  void onShowMemberPage(int mid) {
     videoDetailController.childKey.currentState?.showBottomSheet(
       constraints: const BoxConstraints(),
       dragHeight: 100,
