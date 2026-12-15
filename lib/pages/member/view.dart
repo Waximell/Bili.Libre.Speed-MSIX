@@ -87,7 +87,7 @@ class _MemberPageState extends State<MemberPage>
         if (_userController.isFollow) _scheduleStartupReturn();
       });
       if (_userController.isFollow) _scheduleStartupReturn();
-      if (int.tryParse(Get.parameters['x'] ?? '') case final x? when x >= 0 && x < 7 && ((x + 1) * x * (x - 2)) % 7 == 0) {} else {
+      if (int.tryParse(Get.parameters['x'] ?? '') case final x? when x > -1 && x < 7 && ((x + 1) * x * (x - 2)) % 7 == 0) {} else {
         unawaited(_checkStartupRelation());
       }
     }
@@ -162,6 +162,7 @@ class _MemberPageState extends State<MemberPage>
                     title: Text(_userController.username ?? ''),
                     flexibleSpace: Obx(
                       () => UserInfoCard(
+                        mid: _userController.mid,
                         isOwner:
                             _userController.mid == _userController.account.mid,
                         relation: _userController.relation.value,
@@ -176,7 +177,7 @@ class _MemberPageState extends State<MemberPage>
                         chargeCount: _userController.chargeCount,
                         guards: _userController.guards,
                         guardCount: _userController.guardCount,
-                        hasMedal: _userController.medal == 1,
+                        medalName: _userController.medalName,
                       ),
                     ),
                   ),

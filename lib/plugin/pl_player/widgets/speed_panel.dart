@@ -5,14 +5,12 @@ import 'package:material_ui/material_ui.dart';
 
 /// 百分位整数直接拼倍速文字：150 → 1.5，105 → 1.05，200 → 2
 String formatCenti(int centi) {
-  final r = centi % 100;
-  return r == 0
-      ? '${centi ~/ 100}'
-      : r % 10 == 0
-      ? '${centi ~/ 100}.${r ~/ 10}'
-      : r < 10
-      ? '${centi ~/ 100}.0$r'
-      : '${centi ~/ 100}.$r';
+  final w = centi ~/ 100;
+  final r = centi - w * 100;
+  if (r == 0) return '$w';
+  if (r < 10) return '$w.0$r';
+  final t = r ~/ 10;
+  return r == t * 10 ? '$w.$t' : '$w.$r';
 }
 
 /// 倍速面板。面板内倍速全程是百分位整数，列数、滑杆范围和宽度都由设置页算好，
@@ -85,6 +83,7 @@ class _SpeedPanelState extends State<SpeedPanel> {
   int _labelStep = 50;
   // 矩阵格子只建一次，重建时同一个实例原样复用，框架直接跳过
   List<Widget> _cells = const [];
+  List<int> _speedCentis = const [];
   late final List<Widget> _minus = [
     _stepButton('−', -50),
     _stepButton('<', -5),
@@ -98,7 +97,7 @@ class _SpeedPanelState extends State<SpeedPanel> {
   void initState() {
     super.initState();
     _centi = _start = (c.playbackSpeed * 100).round();
-    _left = (_centi * 2 - 100) ~/ 100 * 50;
+    _left = (_centi - 50) ~/ 50 * 50;
     widget.link?.addListener(_onLink);
   }
 
@@ -107,7 +106,7 @@ class _SpeedPanelState extends State<SpeedPanel> {
     if (centi == _centi) return;
     setState(() {
       _centi = centi;
-      _left = (centi * 2 - 100) ~/ 100 * 50;
+      _left = (centi - 50) ~/ 50 * 50;
     });
   }
 
@@ -120,16 +119,22 @@ class _SpeedPanelState extends State<SpeedPanel> {
       _cellWidth = _width / widget.cols;
       final list = c.speedList;
       _cells = [
-        for (var i = list.length - 1; i >= 0; i--) _cell(list[i], _cellStyle),
+        for (var i = list.length - 1; i > -1; i--) _cell(list[i], _cellStyle),
+      ];
+      _speedCentis = [
+        for (var i = list.length - 1; i > -1; i--) (list[i] * 100).round(),
       ];
     }
     if (!_full) return;
     final span = c.speedSliderMax - c.speedSliderMin;
     final fit = (_width - 8) ~/ 32;
-    _labelStep = span % 50 == 0 && span ~/ 50 < fit
-        ? 50
-        : span % 100 == 0 && span ~/ 100 < fit
-        ? 100
+    final s50 = span ~/ 50;
+    _labelStep = span == s50 * 50
+        ? s50 < fit
+            ? 50
+            : s50.isEven && (s50 >> 1) < fit
+            ? 100
+            : span
         : span;
   }
 
@@ -153,7 +158,7 @@ class _SpeedPanelState extends State<SpeedPanel> {
         },
         child: Center(
           child: Text(
-            speed % 1 == 0 ? '${speed.toInt()}x' : '${speed}x',
+            speed == speed.truncateToDouble() ? '${speed.toInt()}x' : '${speed}x',
             style: style,
           ),
         ),
@@ -172,10 +177,10 @@ class _SpeedPanelState extends State<SpeedPanel> {
   );
 
   void _commit(int centi) {
-    if (centi <= 0) return;
+    if (centi < 1) return;
     setState(() {
       _centi = centi;
-      _left = (centi * 2 - 100) ~/ 100 * 50;
+      _left = (centi - 50) ~/ 50 * 50;
     });
     widget.link?.value = centi;
     c.setPlaybackSpeed(centi / 100);
@@ -195,7 +200,7 @@ class _SpeedPanelState extends State<SpeedPanel> {
     final min = full ? c.speedSliderMin : _left;
     final max = full ? c.speedSliderMax : _left + 150;
     final n = _cells.length;
-    final selected = _grid ? n - 1 - c.speedList.indexOf(_centi / 100) : -1;
+    final selected = _grid ? _speedCentis.indexOf(_centi) : -1;
     final rows = [
       for (var i = 0; i < n; i += widget.cols)
         Row(

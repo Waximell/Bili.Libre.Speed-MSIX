@@ -904,6 +904,9 @@ abstract final class Pref {
   static bool get blockTrack =>
       _setting.get(SettingBoxKey.blockTrack, defaultValue: !kDebugMode);
 
+  static bool get blockDisableHttp2 =>
+      _setting.get(SettingBoxKey.blockDisableHttp2, defaultValue: true);
+
   static bool get checkDynamic =>
       _setting.get(SettingBoxKey.checkDynamic, defaultValue: true);
 
@@ -972,7 +975,7 @@ abstract final class Pref {
 
   static int? get replyLengthLimit {
     int length = _setting.get(SettingBoxKey.replyLengthLimit, defaultValue: 6);
-    if (length <= 0) {
+    if (length < 1) {
       return null;
     }
     return length;
@@ -1541,7 +1544,7 @@ abstract final class Pref {
     final sec = Pref.liveBufferSec;
     if (sec > 0) {
       buffer['cache-secs'] = sec.toStringAsFixed(3);
-      buffer['demuxer-hysteresis-secs'] = (sec / 1.5).toStringAsFixed(3);
+      buffer['demuxer-hysteresis-secs'] = '0';
     }
     return buffer;
   }
@@ -1938,7 +1941,7 @@ abstract final class Pref {
   // 只在 vivo 上读；默认按上游的判断，Android 16 起才开
   static bool get vivoFixedVolume => _setting.get(
     SettingBoxKey.vivoFixedVolume,
-    defaultValue: DeviceUtils.sdkInt >= 36,
+    defaultValue: DeviceUtils.sdkInt > 35,
   );
 
   static int get audioLogKeepCycles =>

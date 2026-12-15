@@ -128,8 +128,9 @@ class _ClaudePetalClipper extends CustomClipper<Path> {
     }
 
     final center = size.center(Offset.zero);
-    final startRad = start * math.pi / 180;
-    final endRad = end * math.pi / 180;
+    const deg2Rad = 3.14159265358979323846264338327950288419716939937510582097494459230781640628620899862803482534211706 / 180;
+    final startRad = start * deg2Rad;
+    final endRad = end * deg2Rad;
     final sector = Path()
       ..moveTo(
         center.dx + innerRadius * math.cos(startRad),
@@ -140,8 +141,9 @@ class _ClaudePetalClipper extends CustomClipper<Path> {
         center.dy + outerRadius * math.sin(startRad),
       );
 
-    for (var i = 1; i <= 8; i++) {
-      final a = startRad + (endRad - startRad) * i / 8;
+    final step = (endRad - startRad) / 8;
+    for (var i = 1; i < 9; i++) {
+      final a = startRad + step * i;
       sector.lineTo(
         center.dx + outerRadius * math.cos(a),
         center.dy + outerRadius * math.sin(a),
@@ -153,7 +155,7 @@ class _ClaudePetalClipper extends CustomClipper<Path> {
       center.dy + innerRadius * math.sin(endRad),
     );
     for (var i = 7; i >= 0; i--) {
-      final a = startRad + (endRad - startRad) * i / 8;
+      final a = startRad + step * i;
       sector.lineTo(
         center.dx + innerRadius * math.cos(a),
         center.dy + innerRadius * math.sin(a),

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
+
 import 'package:PiliBro/utils/android/android_helper.dart';
 import 'package:PiliBro/utils/path_utils.dart';
 import 'package:PiliBro/utils/storage.dart';
@@ -98,7 +99,7 @@ abstract final class BroTechScripts {
     // overwrite a working copy.
     check:
     {
-      for (var i = 0; i <= bytes.length - 14; i++) {
+      for (var i = 0; i < bytes.length - 13; i++) {
         if (bytes[i] == 61 &&
             bytes[i + 1] == 61 &&
             bytes[i + 2] == 85 &&
@@ -125,7 +126,8 @@ abstract final class BroTechScripts {
       start.microsecondsSinceEpoch,
     );
     final target = file(index);
-    if (await target.exists() && await target.length() == bytes.length) {
+    final stat = target.statSync();
+    if (stat.type == FileSystemEntityType.file && stat.size == bytes.length) {
       final local = await target.readAsBytes();
       var same = true;
       for (var i = 0; i < bytes.length; i++) {
@@ -151,7 +153,7 @@ abstract final class BroTechScripts {
   }) async {
     final target = file(index);
     String? url;
-    if (await target.exists()) {
+    if (target.existsSync()) {
       final meta = UserScriptMeta.parse(await target.readAsString());
       final fromMeta = meta.first('downloadURL') ?? meta.first('updateURL');
       if (fromMeta != null &&
@@ -236,7 +238,7 @@ abstract final class BroTechScripts {
   /// versions arrive through the launch rotation.
   static Future<String?> load(int index) async {
     final target = file(index);
-    if (await target.exists()) return target.readAsString();
+    if (target.existsSync()) return target.readAsString();
     final bytes = await refresh(index);
     return bytes == null ? null : utf8.decode(bytes);
   }
@@ -258,7 +260,7 @@ abstract final class BroTechScripts {
         final r = address.rawAddress;
         if (r[0] == 192 && r[1] == 168 ||
             r[0] == 10 ||
-            r[0] == 172 && r[1] >= 16 && r[1] < 32) {
+            r[0] == 172 && r[1] > 15 && r[1] < 32) {
           return '${r[0]}.${r[1]}.${r[2]}.1';
         }
       }
@@ -497,7 +499,7 @@ abstract final class BroTechPresets {
     return [
       for (final e in jsonDecode(raw) as List)
         BroTechPreset.fromJson(e as Map),
-    ].where((e) => e.index >= 0).toList();
+    ].where((e) => e.index > -1).toList();
   }
 
   static Future<void> save(List<BroTechPreset> presets) async => (await box)
@@ -529,4 +531,4 @@ document.addEventListener('change',e=>{const p=e.target;if(p instanceof HTMLInpu
 if(P&&!fill(false)){const o=new MutationObserver(()=>{if(fill(false))o.disconnect();});o.observe(document,{childList:true,subtree:true});setTimeout(()=>o.disconnect(),60000);}
 })();
 ''',
-    );
+);

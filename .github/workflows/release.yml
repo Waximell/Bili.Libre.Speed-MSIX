@@ -68,6 +68,11 @@ on:
         required: false
         default: "2400"
         type: string
+      meta:
+        description: "时间,版本,参数"
+        required: false
+        default: "0,0,0"
+        type: string
 
 permissions:
   contents: read
@@ -314,7 +319,7 @@ jobs:
               off, attr_idx, strs, hits = h, -1, [], 0
               while off < s:
                   ct, ch, cs = struct.unpack_from("<HHI", b, off)
-                  assert cs >= ch >= 8 and off + cs <= s, "corrupt AXML chunk"
+                  assert cs + 1 > ch > 7 and off + cs < s + 1, "corrupt AXML chunk"
                   if ct == 0x0001 and not strs:
                       cnt, _, flg, sstart = struct.unpack_from("<4I", b, off + 8)
                       utf8 = flg & 0x100
@@ -341,7 +346,7 @@ jobs:
                           attr_idx = ids.index(0x010104EA)
                   elif ct == 0x0102:
                       name, astart, asize, acnt = struct.unpack_from("<iHHH", b, off + ch + 4)
-                      if 0 <= name < len(strs) and strs[name] == "application" and attr_idx >= 0:
+                      if -1 < name < len(strs) and strs[name] == "application" and attr_idx > -1:
                           base = off + ch + astart
                           for i in range(acnt):
                               ao = base + i * asize
@@ -1175,6 +1180,7 @@ jobs:
           TAG: ${{ inputs.tag }}
           RELEASE_NOTES: ${{ inputs.release_notes }}
           EXTRA_TAGS: ${{ inputs.extra_tags }}
+          META: ${{ inputs.meta }}
           PYTHONUTF8: "1"
         run: |
           $ErrorActionPreference = 'Stop'
@@ -1336,6 +1342,10 @@ jobs:
           [![Debian 系](https://img.shields.io/badge/Debian系-A80030?style=for-the-badge&logo=debian&logoColor=white)]({deb}) [![Ubuntu / Mint](https://img.shields.io/badge/Ubuntu%20%2F%20Mint-适用-E95420?style=for-the-badge&logo=ubuntu&logoColor=white)]({deb})
 
           [![RPM 系](https://img.shields.io/badge/RPM系-5B3FD0?style=for-the-badge&logoColor=white)]({rpm}) [![Fedora / openSUSE](https://img.shields.io/badge/Fedora%20%2F%20openSUSE-适用-3B82F6?style=for-the-badge&logo=fedora&logoColor=white)]({rpm})''')
+
+          meta = ",".join(s.strip() for s in os.environ.get("META", "").replace("，", ",").split(","))
+          if meta:
+              parts.append(f"<!--PB:{meta}-->")
 
           body = "\n\n".join(part.strip() for part in parts if part.strip()) + "\n"
           Path("release_body.md").write_text(body, encoding="utf-8")

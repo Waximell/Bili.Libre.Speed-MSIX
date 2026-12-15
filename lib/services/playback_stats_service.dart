@@ -3,10 +3,10 @@ import 'dart:io' show File;
 import 'dart:isolate' show Isolate;
 import 'dart:math' show max;
 
-import 'package:PiliBro/utils/accounts.dart';
-import 'package:PiliBro/utils/storage.dart';
 import 'package:PiliBro/services/playback_archive_service.dart';
 import 'package:PiliBro/services/watch_log_service.dart';
+import 'package:PiliBro/utils/accounts.dart';
+import 'package:PiliBro/utils/storage.dart';
 import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/widgets.dart';
 
@@ -473,7 +473,7 @@ abstract final class PlaybackStatsService {
     final elapsed = delta > 0 ? delta : 0;
     if (_appForeground && _active && !_live && _videoCommentPanelVisible) {
       _pendingCommentPanelUs += elapsed;
-      if (_pendingCommentPanelUs >= _playbackPendingFlushUs) {
+      if (_pendingCommentPanelUs > _playbackPendingFlushUs) {
         _flushCommentPanelPending();
       }
     }
@@ -960,7 +960,7 @@ abstract final class PlaybackStatsService {
     _pendingNormalPlaybackUs += normalPlaybackUs;
     _pendingNormalMediaAdvanceUs += normalMediaAdvanceUs;
     if (temporary) _pendingLongPressActiveUs += activePlaybackUs;
-    if (_pendingActivePlaybackUs >= _playbackPendingFlushUs) {
+    if (_pendingActivePlaybackUs > _playbackPendingFlushUs) {
       _flushPlaybackPending();
     }
   }
@@ -1039,7 +1039,7 @@ abstract final class PlaybackStatsService {
   }
 
   static String _durationBand(int us) => switch (us) {
-    <= 0 => 'unknown',
+    < 1 => 'unknown',
     < 60_000_000 => '<1m',
     < 300_000_000 => '1-5m',
     < 1_200_000_000 => '5-20m',
@@ -1374,7 +1374,7 @@ abstract final class PlaybackStatsService {
       if (start > _sourceDurationUs) start = _sourceDurationUs;
       if (end > _sourceDurationUs) end = _sourceDurationUs;
     }
-    if (end <= start) return;
+    if (end == start) return;
 
     final covered = _coveredIntervals;
     final span = end - start;
@@ -1385,12 +1385,8 @@ abstract final class PlaybackStatsService {
     }
     final last = covered.last;
     if (start >= last.start) {
-      if (start >= last.end) {
-        if (start == last.end) {
-          covered[covered.length - 1] = (start: last.start, end: end);
-        } else {
-          covered.add((start: start, end: end));
-        }
+      if (start > last.end) {
+        covered.add((start: start, end: end));
         _sessionUniqueCoveredUs += span;
         return;
       }
@@ -1445,6 +1441,7 @@ abstract final class PlaybackStatsService {
       Accounts.heartbeat.mid,
     );
     final played = _sessionActiveUs > 0;
+    final sourceDurationScale = _sourceDurationUs > 0 ? 1 / _sourceDurationUs : 0.0;
     final sessionPrimitives = <String, num>{
       'sessionOpenedCount': 1,
       if (played) 'sessionPlayedCount': 1,
@@ -1453,7 +1450,7 @@ abstract final class PlaybackStatsService {
       if (!played && !_sessionCompleted) 'sessionNeverPlayedExitCount': 1,
       if (played && _sourceDurationUs > 0) ...{
         'playedSourceDurationUs': _sourceDurationUs,
-        'sessionCoverageRatioSum': _sessionUniqueCoveredUs / _sourceDurationUs,
+        'sessionCoverageRatioSum': _sessionUniqueCoveredUs * sourceDurationScale,
         'sessionCoverageEligibleCount': 1,
       },
     };
@@ -1491,7 +1488,6 @@ abstract final class PlaybackStatsService {
       );
     }
     if (_sourceDurationUs > 0) {
-      final sourceDurationScale = 1 / _sourceDurationUs;
       _addHistogram(
         'sessionCoverageHistogram',
         _sessionUniqueCoveredUs * sourceDurationScale,
@@ -1709,7 +1705,7 @@ abstract final class PlaybackStatsService {
           _bufferingStartUs = now;
           _seekBuffering = now < _suppressDiscontinuityUntilUs;
         } else if (!_seekBuffering &&
-            now - _bufferingStartUs >= _stallCountUs) {
+            now - _bufferingStartUs > _stallCountUs) {
           _addWithUp('bufferingCount', 1);
         }
       }
@@ -1872,7 +1868,7 @@ abstract final class PlaybackStatsService {
     final wallUs = elapsedUs > 0 ? elapsedUs : 0;
     final mediaDeltaUs = positionUs - _lastPositionUs;
     if (_pendingPositionUs case final target?) {
-      if (now >= _suppressDiscontinuityUntilUs) {
+      if (now > _suppressDiscontinuityUntilUs) {
         _pendingPositionUs = null;
       } else if ((positionUs - target).abs() > _seekThresholdUs) {
         // Some backends briefly publish the pre-seek position. Do not turn
@@ -1917,7 +1913,7 @@ abstract final class PlaybackStatsService {
       var rewindPlaybackUs = 0;
       var rewindMediaAdvanceUs = 0;
       if (discontinuity) {
-        if (now < _suppressDiscontinuityUntilUs || mediaDeltaUs <= 0) {
+        if (now < _suppressDiscontinuityUntilUs || mediaDeltaUs < 1) {
           mediaAdvanceUs = 0;
         } else {
           final rateUs = rateMediaUs.round();
@@ -1933,7 +1929,7 @@ abstract final class PlaybackStatsService {
           rewindPlaybackUs = rewindPart.playbackUs;
           rewindMediaAdvanceUs = rewindPart.mediaAdvanceUs;
         }
-        if (now >= _suppressDiscontinuityUntilUs) {
+        if (now > _suppressDiscontinuityUntilUs) {
           _add('detectedDiscontinuityCount', 1);
           _recordSeek(_lastPositionUs, positionUs, now);
         }
@@ -2077,13 +2073,13 @@ abstract final class PlaybackStatsService {
   ) {
     final rewind = _rewind;
     if (rewind == null) return (playbackUs: 0, mediaAdvanceUs: 0);
-    if (fromUs >= rewind.checkpointUs) {
+    if (fromUs > rewind.checkpointUs) {
       _finishRewind(now, completed: true);
       return (playbackUs: 0, mediaAdvanceUs: 0);
     }
     final deltaUs = toUs - fromUs;
     final mediaAdvanceUs = deltaUs > 0 ? deltaUs : 0;
-    if (toUs >= rewind.checkpointUs && toUs > fromUs) {
+    if (toUs > rewind.checkpointUs) {
       final rewindMediaUs = rewind.checkpointUs - fromUs;
       final playbackUs =
           (activeWallUs * (rewindMediaUs / mediaAdvanceUs)).round();
@@ -2104,7 +2100,7 @@ abstract final class PlaybackStatsService {
     final rewind = _rewind;
     if (rewind == null) return;
     final eligible =
-        completed || now - rewind.startedAtUs >= _rewindEligibilityUs;
+        completed || now - rewind.startedAtUs > _rewindEligibilityUs;
     if (eligible) _addWithUp('eligibleRewindCount', 1);
     final kind = !eligible
         ? 'short'
@@ -2316,7 +2312,7 @@ abstract final class PlaybackStatsService {
     String shard,
   ) {
     final separator = shard.indexOf(':');
-    if (separator <= 0) return null;
+    if (separator < 1) return null;
     final axis = shard.substring(0, separator);
     final axisValue = shard.substring(separator + 1);
     final root = _stats![rootKey];
@@ -2370,7 +2366,7 @@ abstract final class PlaybackStatsService {
     if (monthMap is Map) {
       for (final shard in months) {
         final separator = shard.indexOf(':');
-        if (separator <= 0) continue;
+        if (separator < 1) continue;
         final month = shard.substring(0, separator);
         final field = shard.substring(separator + 1);
         final value = monthMap[month] is Map

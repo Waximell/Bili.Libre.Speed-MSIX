@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io' show Platform;
+
 import 'package:PiliBro/models/common/network_profile.dart';
 import 'package:PiliBro/models/common/video/video_decode_type.dart';
 import 'package:PiliBro/utils/android/android_helper.dart';
@@ -250,7 +251,7 @@ abstract final class ConnectivityUtils {
       final wired = windows?.wired;
       final wifi = windows?.wifi;
       wiredActive = wired != null &&
-          (wifi == null || wired.metric <= wifi.metric);
+          (wifi == null || wired.metric < wifi.metric); // 正常有线的跳数应该会更小，我看到有的电脑如果WiFi和有线一样，要么是人为设定过，要么是系统莫名其妙的评估，所以这里去掉等号是合理的。
     }
 
     if (hasWifi && !wiredActive) {
@@ -510,7 +511,7 @@ abstract final class ConnectivityUtils {
   }
 
   static bool _isStandardWiredSpeed(int speed) => _standardWiredSpeeds.any(
-    (standard) => (speed - standard).abs() <= standard * 0.035,
+    (standard) => (speed - standard).abs() < standard * 0.035,
   );
 
   // Nominal Ethernet MAC rates from 1BASE5 through 800GbE (and emerging

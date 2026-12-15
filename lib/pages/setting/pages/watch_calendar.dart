@@ -37,9 +37,12 @@ class _WatchCalendarPageState extends State<WatchCalendarPage> {
   });
 
   static String _length(int ms) {
-    final s = ms ~/ 1000;
-    return '${s ~/ 3600}:${(s ~/ 60 % 60).toString().padLeft(2, '0')}:'
-        '${(s % 60).toString().padLeft(2, '0')}';
+    var s = ms ~/ 1000;
+    final h = s ~/ 3600;
+    s -= h * 3600;
+    final m = s ~/ 60;
+    return '$h:${m.toString().padLeft(2, '0')}:'
+        '${(s - m * 60).toString().padLeft(2, '0')}';
   }
 
   String _date(int day) {
@@ -111,7 +114,7 @@ class _WatchCalendarPageState extends State<WatchCalendarPage> {
                       spacing: 16,
                       runSpacing: 16,
                       children: [
-                        for (var m = 1; m <= 12; m++)
+                        for (var m = 1; m < 13; m++)
                           _month(m, width, days, levels, colors, colorScheme),
                       ],
                     ),
@@ -161,9 +164,10 @@ class _WatchCalendarPageState extends State<WatchCalendarPage> {
           ),
           GestureDetector(
             onTapUp: (e) {
+              final invCell = 7 / width;
               final d =
-                  e.localPosition.dy ~/ cell * 7 +
-                  e.localPosition.dx ~/ cell -
+                  (e.localPosition.dy * invCell).floor() * 7 +
+                  (e.localPosition.dx * invCell).floor() -
                   offset;
               if (d < 0 || d >= length) return;
               SmartDialog.showToast(
@@ -212,11 +216,12 @@ class _MonthPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final cell = size.width / 7;
     final paint = Paint();
+    var col = offset;
+    var row = 0;
     for (var d = 0; d < length; d++) {
-      final i = offset + d;
       final rect = Rect.fromLTWH(
-        i % 7 * cell,
-        i ~/ 7 * cell,
+        col * cell,
+        row * cell,
         cell,
         cell,
       ).deflate(cell * 0.06);
@@ -241,6 +246,10 @@ class _MonthPainter extends CustomPainter {
         rect.center - Offset(label.width / 2, label.height / 2),
       );
       label.dispose();
+      if (++col == 7) {
+        col = 0;
+        row++;
+      }
     }
   }
 

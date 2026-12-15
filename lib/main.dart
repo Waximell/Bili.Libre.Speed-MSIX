@@ -43,6 +43,7 @@ import 'package:PiliBro/utils/storage.dart';
 import 'package:PiliBro/utils/storage_key.dart';
 import 'package:PiliBro/utils/storage_pref.dart';
 import 'package:PiliBro/utils/theme_utils.dart';
+import 'package:PiliBro/utils/update.dart';
 import 'package:PiliBro/utils/utils.dart';
 import 'package:catcher_2/catcher_2.dart';
 import 'package:collection/collection.dart';
@@ -196,9 +197,10 @@ void main() async {
   });
   ScaledWidgetsFlutterBinding.instance.scaleFactor = Pref.uiScale;
   CrossIspIpv6.compile();
+  if (!PlatformUtils.isMobile) BedOverlay.sync(Pref.orientationOverlay);
 
   var showFirstRunDeviceSetup = false;
-  if (Platform.isAndroid && due != null && due <= 0) {
+  if (Platform.isAndroid && due != null && due < 1) {
     showFirstRunDeviceSetup = await FirstRunDeviceSetup.prepare();
   }
 
@@ -342,7 +344,7 @@ KeyEventResult _onKeyEvent(KeyEvent event) {
 
 void _onBack() {
   if (SmartDialog.checkExist()) {
-    SmartDialog.dismiss();
+    if (!Update.forced) SmartDialog.dismiss();
     return;
   }
 
@@ -419,11 +421,9 @@ class MyApp extends StatelessWidget {
       initialRoute: '/',
       getPages: Routes.getPages,
       defaultTransition: Pref.pageTransition,
-      builder: PlatformUtils.isMobile
-          ? (context, child) => BedOverlay.canvasTurns == 0
-                ? smartDialog(context, child)
-                : BedOverlay.wrap(context, smartDialog, child)
-          : smartDialog,
+      builder: (context, child) => BedOverlay.canvasTurns == 0
+          ? smartDialog(context, child)
+          : BedOverlay.wrap(context, smartDialog, child),
       navigatorObservers: [
         routeObserver,
         PlaybackStatsService.pageRouteObserver,

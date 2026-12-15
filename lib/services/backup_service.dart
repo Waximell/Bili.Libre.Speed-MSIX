@@ -169,7 +169,7 @@ abstract final class BackupService {
         await GStorage.reply?.flush();
         final reply = GStorage.replyHiveFile;
         return [
-          if (await reply.exists()) await reply.copy(to('reply.hive').path),
+          if (reply.existsSync()) await reply.copy(to('reply.hive').path),
         ];
       case BackupPart.commentHelper:
         await GStorage.commentHelper.flush();
@@ -189,7 +189,7 @@ abstract final class BackupService {
             GStorage.cdnDiagnosticsFile,
             GStorage.cdnDiagnosticsHistoryFile,
           ])
-            if (await source.exists())
+            if (source.existsSync())
               await source.copy(to(path.basename(source.path)).path),
         ];
       case BackupPart.scriptValues:
@@ -369,10 +369,10 @@ abstract final class BackupService {
             cache.get(LocalCacheKey.launchDay, defaultValue: 0) as int;
         final now = DateTime.now().subtract(const Duration(hours: 4));
         final curYear = stamp != 0 ? stamp ~/ 10000000 : now.year;
-        final curBase = stamp != 0
-            ? stamp - stamp % 1000
-            : (now.year * 10000 + now.month * 100 + now.day) * 1000;
         final curDays = stamp != 0 ? stamp % 1000 : 0;
+        final curBase = stamp != 0
+            ? stamp - curDays
+            : (now.year * 10000 + now.month * 100 + now.day) * 1000;
         for (final MapEntry(:key, :value) in years.entries) {
           if (key == '$curYear') {
             if (value > curDays) {
@@ -413,7 +413,7 @@ abstract final class BackupService {
           GStorage.cdnDiagnosticsFile,
           GStorage.cdnDiagnosticsHistoryFile,
         ]) {
-          if (await target.exists()) await target.delete();
+          if (target.existsSync()) await target.delete();
           final name = path.basename(target.path);
           for (final file in files) {
             if (path.basename(file.path) == name) await file.copy(target.path);

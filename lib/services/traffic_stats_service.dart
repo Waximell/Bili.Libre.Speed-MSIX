@@ -145,10 +145,10 @@ final class TrafficStatsService with WidgetsBindingObserver {
     final previous = _last;
     final previousAt = _lastAt;
     if (previous != null && previousAt != null && _lastCategory != null) {
-      final received = current.received >= previous.received
+      final received = current.received > previous.received
           ? current.received - previous.received
           : 0;
-      final sent = current.sent >= previous.sent ? current.sent - previous.sent : 0;
+      final sent = current.sent > previous.sent ? current.sent - previous.sent : 0;
       if (received != 0 || sent != 0) {
         final hour = _hourKey(previousAt);
         final hourly = _mutableMap(_data[hour]);
@@ -258,10 +258,10 @@ final class TrafficStatsService with WidgetsBindingObserver {
   ) => previous == null
       ? (received: 0, sent: 0)
       : (
-          received: current.received >= previous.received
+          received: current.received > previous.received
               ? current.received - previous.received
               : 0,
-          sent: current.sent >= previous.sent
+          sent: current.sent > previous.sent
               ? current.sent - previous.sent
               : 0,
         );
@@ -310,7 +310,7 @@ final class TrafficStatsService with WidgetsBindingObserver {
         : _hourKey(DateTime(end.year, end.month, end.day + 1));
     return {
       for (final entry in _data.entries)
-        if ((first == null || entry.key.compareTo(first) >= 0) &&
+        if ((first == null || entry.key.compareTo(first) > -1) &&
             (after == null || entry.key.compareTo(after) < 0))
         entry.key: Map<String, dynamic>.from(entry.value as Map),
     };
@@ -331,17 +331,17 @@ final class TrafficStatsService with WidgetsBindingObserver {
       await flush();
       await currentBox.close();
       _box = null;
-      if (await previous.exists()) await previous.delete();
-      if (await target.exists()) await target.rename(previous.path);
+      if (previous.existsSync()) await previous.delete();
+      if (target.existsSync()) await target.rename(previous.path);
       await source.copy(target.path);
       _box = await _openBox();
       _reloadBoxData();
-      if (await previous.exists()) await previous.delete();
+      if (previous.existsSync()) await previous.delete();
     } catch (_) {
       await _box?.close();
       _box = null;
-      if (await target.exists()) await target.delete();
-      if (await previous.exists()) await previous.rename(target.path);
+      if (target.existsSync()) await target.delete();
+      if (previous.existsSync()) await previous.rename(target.path);
       _box = await _openBox();
       _reloadBoxData();
       rethrow;
@@ -403,7 +403,7 @@ final class TrafficStatsService with WidgetsBindingObserver {
   Future<File?> copyHiveSnapshot(File destination) async {
     await initialize();
     final source = hiveFile;
-    if (source == null || !await source.exists()) return null;
+    if (source == null || !source.existsSync()) return null;
     await _sample();
     _restoring = true;
     try {
@@ -446,8 +446,8 @@ final class TrafficStatsService with WidgetsBindingObserver {
         total += (category['sent'] as num? ?? 0).toInt();
       }
       month += total;
-      if (entry.key.compareTo(weekKey) >= 0) week += total;
-      if (entry.key.compareTo(dayKey) >= 0) day += total;
+      if (entry.key.compareTo(weekKey) > -1) week += total;
+      if (entry.key.compareTo(dayKey) > -1) day += total;
     }
     return (day: day, week: week, month: month);
   }

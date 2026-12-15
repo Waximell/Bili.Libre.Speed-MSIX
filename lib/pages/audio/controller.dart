@@ -324,7 +324,7 @@ class AudioController extends GetxController
       entry.typeTag!,
       PathUtils.audioNameType2,
     ));
-    if (!await file.exists()) {
+    if (!file.existsSync()) {
       SmartDialog.showToast('本地音频文件不存在');
       return;
     }
@@ -717,7 +717,7 @@ class AudioController extends GetxController
     // >100% 的音量走 af 增益+限幅，避免直接放大 mpv volume 导致削波
     await setVolumeCapped(
       player,
-      PlatformUtils.isDesktop ? desktopVolume.value : Pref.playerVolume / 100,
+      PlatformUtils.isDesktop ? desktopVolume.value : Pref.playerVolume * 0.01,
     );
     final stream = player!.stream;
     _subscriptions = [
@@ -1024,7 +1024,7 @@ class AudioController extends GetxController
   // 切歌先切当前稿件的分 P，到头了才换稿件
   bool _playPart(int step) {
     final parts = audioItem.rawValue?.parts;
-    if (parts == null || parts.length <= 1) return false;
+    if (parts == null || parts.length < 2) return false;
     final i = parts.indexWhere((e) => e.subId == subId.firstOrNull);
     final target = i + step;
     if (i < 0 || target < 0 || target >= parts.length) return false;
@@ -1034,14 +1034,14 @@ class AudioController extends GetxController
 
   bool playPrev() {
     if (_offlineEntries != null) {
-      if (_offlineIndex <= 0) return false;
+      if (_offlineIndex < 1) return false;
       playLocalIndex(_offlineIndex - 1);
       return true;
     }
     if (index != null && playlist != null && player != null) {
       if (_playPart(-1)) return true;
       final prev = index! - 1;
-      if (prev >= 0) {
+      if (prev > -1) {
         playIndex(prev);
         return true;
       }

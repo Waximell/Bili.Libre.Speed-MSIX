@@ -36,13 +36,12 @@ import 'package:PiliBro/plugin/pl_player/utils/fullscreen.dart';
 import 'package:PiliBro/plugin/pl_player/utils/orientation_platform.dart';
 import 'package:PiliBro/services/pip_overlay_service.dart';
 import 'package:PiliBro/services/playback_focus.dart';
-import 'package:PiliBro/services/service_locator.dart';
 import 'package:PiliBro/services/playback_stats_service.dart';
+import 'package:PiliBro/services/service_locator.dart';
 import 'package:PiliBro/utils/accounts.dart';
 import 'package:PiliBro/utils/android/android_helper.dart';
 import 'package:PiliBro/utils/android/bindings.g.dart';
 import 'package:PiliBro/utils/asset_utils.dart';
-import 'package:PiliBro/utils/bed_overlay.dart';
 import 'package:PiliBro/utils/connectivity_utils.dart';
 import 'package:PiliBro/utils/desktop/window_controller.dart';
 import 'package:PiliBro/utils/device_utils.dart';
@@ -73,7 +72,6 @@ import 'package:hive_ce/hive.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
-import 'package:native_device_orientation/native_device_orientation.dart';
 import 'package:nativeapi/nativeapi.dart' as nativeapi show Size, Rectangle;
 import 'package:path/path.dart' as path;
 import 'package:screen_brightness_platform_interface/screen_brightness_platform_interface.dart';
@@ -363,10 +361,11 @@ class PlPlayerController
     if (height == 0) height = this.height ?? 9;
     final aspectRatio = width / height;
     if (height > width) {
-      size = nativeapi.Size(width: shortSide, height: shortSide / aspectRatio);
+      final invAspect = height / width;
+      size = nativeapi.Size(width: shortSide, height: shortSide * invAspect);
       minimumSize = nativeapi.Size(
         width: minShortSide,
-        height: minShortSide / aspectRatio,
+        height: minShortSide * invAspect,
       );
     } else {
       size = nativeapi.Size(width: shortSide * aspectRatio, height: shortSide);
@@ -763,7 +762,7 @@ class PlPlayerController
   int _manualExitRemaining = 0;
   bool? _manualExitTargetMatched;
   FullscreenEntryCause _fullScreenEntryCause = FullscreenEntryCause.manual;
-  StreamSubscription<OrientationParams>? _orientationListener;
+  StreamSubscription<int>? _orientationListener;
   StreamSubscription<int>? _proposedRotationListener;
   OrientationPlan get _orientationPlan => OrientationPolicy.plan;
   bool get _brotherMode => OrientationPolicy.isBrotherTech;
@@ -950,19 +949,18 @@ class PlPlayerController
       _stopProposedRotationListener();
     }
 
-    final needsGravity = _needsGravityOrientation;
-    if (needsGravity && _orientationListener == null) {
-      _orientationListener = NativeDeviceOrientationPlatform.instance
-          .onOrientationChanged(
-            checkIsAutoRotate: false,
-            angleDegrees: Platform.isAndroid
-                ? (_brotherMode
-                      ? _brotherCurrentPhase.angleDegrees
-                      : _orientationPlan.angleDegrees)
-                : null,
-          )
-          .listen(_onOrientationChanged);
-    } else if (!needsGravity) {
+    if (_needsGravityOrientation) {
+      final angle = _brotherMode
+          ? _brotherCurrentPhase.angleDegrees
+          : _orientationPlan.angleDegrees;
+      if (_orientationListener == null) {
+        _orientationListener = OrientationPlatform.gravityRotations(
+          angle,
+        ).listen(_onOrientationChanged);
+      } else {
+        OrientationPlatform.setGravityAngle(angle);
+      }
+    } else {
       _stopOrientationListener();
     }
   }
@@ -975,8 +973,10 @@ class PlPlayerController
   }
 
   void _stopOrientationListener() {
-    _orientationListener?.cancel();
+    if (_orientationListener == null) return;
+    _orientationListener!.cancel();
     _orientationListener = null;
+    OrientationPlatform.clearGravityListening();
   }
 
   @override
@@ -1101,14 +1101,12 @@ class PlPlayerController
   }
 
 
-  void _onOrientationChanged(OrientationParams param) {
-    final orientation = BedOverlay.shiftDeviceOrientation(param.orientation);
+  void _onOrientationChanged(int rotation) {
+    final orientation = DeviceOrientation.values[rotation];
     _orientation = orientation;
     if (Platform.isIOS && !visible) return;
     final previousLandscape = _gravityLandscape;
-    _gravityLandscape =
-        orientation == DeviceOrientation.landscapeLeft ||
-        orientation == DeviceOrientation.landscapeRight;
+    _gravityLandscape = rotation == 1 || rotation == 3;
 
     if (_brotherMode) {
       final phase = _brotherCurrentPhase;
@@ -1736,7 +1734,7 @@ class PlPlayerController
     // >100% 的音量走 af 增益+限幅，避免直接放大 mpv volume 导致削波
     await setVolumeCapped(
       player,
-      PlatformUtils.isMobile ? Pref.playerVolume / 100 : volume.value,
+      PlatformUtils.isMobile ? Pref.playerVolume * 0.01 : volume.value,
     );
 
     assert(_videoController == null);
@@ -2354,10 +2352,11 @@ class PlPlayerController
     final danmaku = danmakuController;
     if (danmaku != null) {
       try {
+        final invSpeed = 1 / speed;
         danmaku.updateOption(
           danmaku.option.copyWith(
-            duration: DanmakuOptions.danmakuDuration / speed,
-            staticDuration: DanmakuOptions.danmakuStaticDuration / speed,
+            duration: DanmakuOptions.danmakuDuration * invSpeed,
+            staticDuration: DanmakuOptions.danmakuStaticDuration * invSpeed,
           ),
         );
       } catch (_) {}
@@ -3559,7 +3558,7 @@ class PlPlayerController
             final bytes = await image.toByteData(format: .png);
             if (bytes != null) {
               final time = DurationUtils.formatDuration(
-                positionInMilliseconds / 1000,
+                positionInMilliseconds * 0.001,
               ).replaceAll(':', '-');
               ImageUtils.saveByteImg(
                 bytes: bytes.buffer.asUint8List(),
@@ -3591,7 +3590,7 @@ class PlPlayerController
                   padding: const EdgeInsets.only(right: 12),
                   child: ConstrainedBox(
                     constraints: BoxConstraints(
-                      maxWidth: min(MediaQuery.widthOf(context) / 3, 350),
+                      maxWidth: min(MediaQuery.widthOf(context) * 0.330078125, 350),
                     ),
                     child: DecoratedBox(
                       decoration: BoxDecoration(
