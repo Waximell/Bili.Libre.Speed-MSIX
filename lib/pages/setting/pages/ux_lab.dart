@@ -7,14 +7,13 @@ import 'package:PiliBro/pages/setting/models/play_settings.dart';
 import 'package:PiliBro/pages/setting/widgets/select_dialog.dart';
 import 'package:PiliBro/pages/video/controller.dart';
 import 'package:PiliBro/plugin/pl_player/models/hwdec_type.dart';
-import 'package:PiliBro/plugin/pl_player/models/orientation_mode.dart';
 import 'package:PiliBro/utils/device_utils.dart';
-import 'package:PiliBro/utils/orientation_policy.dart';
 import 'package:PiliBro/utils/platform_utils.dart';
 import 'package:PiliBro/utils/storage.dart';
 import 'package:PiliBro/utils/storage_key.dart';
 import 'package:PiliBro/utils/storage_pref.dart';
 import 'package:PiliBro/utils/update.dart';
+import 'package:brother_orientation/brother_orientation.dart';
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
 import 'package:get/get.dart';
 import 'package:material_ui/material_ui.dart';
@@ -119,7 +118,7 @@ class _UxLabPageState extends State<UxLabPage> {
     final options = <(int, String)>[
       (0, '关闭'),
       if (Platform.isAndroid && DeviceUtils.sdkInt > 33) (1, '节省性能方案（原生系统回调高性能）'),
-      (2, '兼容性方案（适用广，商业APP最爱'),
+      (2, '兼容性方案 — 适用广，商业APP最爱'),
     ];
     final idx = await showDialog<int>(
       context: context,
