@@ -25,6 +25,9 @@ import 'package:PiliBro/utils/extension/theme_ext.dart';
 import 'package:PiliBro/utils/mobile_observer.dart';
 import 'package:PiliBro/utils/platform_utils.dart';
 import 'package:PiliBro/utils/storage.dart';
+import 'package:PiliBro/utils/update.dart';
+import 'package:brother_orientation/brother_orientation.dart'
+    show OrientationPref;
 import 'package:flutter/services.dart';
 import 'package:get/get.dart';
 import 'package:material_ui/material_ui.dart';
@@ -92,6 +95,7 @@ class _MainAppState extends PopScopeState<MainApp>
       ..checkUnreadDynamic()
       ..checkDefaultSearch(true)
       ..checkUnread(_mainController.useBottomNav);
+    Update.onLaunch(false);
     super.didPopNext();
   }
 
@@ -108,6 +112,7 @@ class _MainAppState extends PopScopeState<MainApp>
         ..checkUnreadDynamic()
         ..checkDefaultSearch(true)
         ..checkUnread(_mainController.useBottomNav);
+      Update.onLaunch(false);
     } else if (state == AppLifecycleState.paused) {
       PlaybackBar.flushPendingVideo();
     }
@@ -407,7 +412,8 @@ class _MainAppState extends PopScopeState<MainApp>
           statusBarColor: Colors.transparent,
           statusBarBrightness: _colorScheme.brightness,
           statusBarIconBrightness: _colorScheme.brightness.reverse,
-          systemStatusBarContrastEnforced: false,
+          systemStatusBarContrastEnforced:
+              OrientationPref.androidStatusBarContrast == 1,
           systemNavigationBarColor: Colors.transparent,
           systemNavigationBarIconBrightness: _colorScheme.brightness.reverse,
         ),
