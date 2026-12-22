@@ -42,10 +42,10 @@ abstract final class Update {
   static const _deviceChannel = MethodChannel('pilibro/device');
 
   static const List<({String label, String prefix})> _mirrors = [
-    (label: 'GHFast 加速', prefix: 'https://ghfast.top/'),
-    (label: 'GH-Proxy 加速', prefix: 'https://gh-proxy.com/'),
     (label: 'HiWiki 加速', prefix: 'https://gh.idayer.com/'),
+    (label: 'GH-Proxy 加速', prefix: 'https://gh-proxy.com/'),
     (label: 'GHProxy.net 加速', prefix: 'https://ghproxy.net/'),
+    (label: 'GHFast 加速', prefix: 'https://ghfast.top/'),
     (label: '直连 GitHub', prefix: ''),
   ];
 
@@ -658,8 +658,8 @@ abstract final class Update {
                       downloadBtn('deb', ext: 'deb'),
                       downloadBtn('tar.xz', ext: 'tar.xz'),
                     ] else if (androidAbi == 'arm64-v8a') ...[
-                      downloadBtn('完整包', targetAbi: 'arm64-full'),
-                      downloadBtn('固实包'),
+                      downloadBtn('完整包(节约手机存储空间)', targetAbi: 'arm64-full'),
+                      downloadBtn('固实包(省流量)'),
                     ] else
                       downloadBtn('更新'),
                 ];
