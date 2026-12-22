@@ -3,7 +3,6 @@ import 'dart:math';
 import 'dart:ui';
 
 import 'package:PiliBro/common/assets.dart';
-import 'package:PiliBro/common/style.dart';
 import 'package:PiliBro/common/widgets/button/icon_button.dart';
 import 'package:PiliBro/common/widgets/custom_icon.dart';
 import 'package:PiliBro/common/widgets/extra_hittest_stack.dart';
@@ -497,7 +496,7 @@ class _LiveRoomPageState extends State<LiveRoomPage>
   }
 
   Widget _buildPH(bool isFullScreen) {
-    final height = maxWidth / Style.aspectRatio16x9;
+    final height = maxWidth * 0.5625;
     final videoHeight = isFullScreen
         ? maxHeight - (isWindowMode && !isPortrait ? 0 : padding.top)
         : height;

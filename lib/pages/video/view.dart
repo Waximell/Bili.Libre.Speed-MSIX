@@ -133,6 +133,9 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
   bool get autoPlayEnable =>
       videoDetailController.plPlayerController.autoPlayEnable;
 
+  late final String _columns = Pref.videoColumns;
+  late final double _introRatio = Pref.videoIntroRatio;
+
   bool get enableVerticalExpand =>
       videoDetailController.plPlayerController.enableVerticalExpand;
 
@@ -752,7 +755,7 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
     videoDetailController.plPlayerController.screenRatio = maxHeight / maxWidth;
 
     final shortestSide = size.shortestSide;
-    final minVideoHeight = shortestSide / Style.aspectRatio16x9;
+    final minVideoHeight = shortestSide * 0.5625;
     final maxVideoHeight = max(size.longestSide * 0.65, shortestSide);
     videoDetailController
       ..isPortrait = isPortrait = portrait
@@ -765,6 +768,11 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
     theme = videoDetailController.plPlayerController.darkVideoPage
         ? ThemeUtils.darkTheme
         : Theme.of(context);
+    _sideTintTheme = _tintSides && colorScheme.brightness != Brightness.dark
+        ? theme.copyWith(
+            colorScheme: colorScheme.copyWith(surface: _sideTint),
+          )
+        : null;
   }
 
   bool removeAppBar(bool isFullScreen) =>
@@ -1036,34 +1044,88 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
     );
   }
 
+  Widget _wrapSideTint(Widget scaffold) =>
+      _sideTintTheme != null &&
+          enableVerticalExpand &&
+          !isPortrait &&
+          videoDetailController.isVertical.value
+      ? Theme(data: _sideTintTheme!, child: scaffold)
+      : scaffold;
+
+  Color? get _sideBgColor =>
+      _sideTintTheme != null &&
+          enableVerticalExpand &&
+          !isPortrait &&
+          videoDetailController.isVertical.value
+      ? _sideTint
+      : null;
+
   Widget get childWhenDisabledLandscape => Obx(
     () {
       final isFullScreen = this.isFullScreen;
-      return SimpleScaffold(
-        appBar: removeAppBar(isFullScreen)
-            ? null
-            : SimpleAppBar(
-                height: padding.top,
-                brightness: colorScheme.brightness,
-              ),
-        body: Padding(
-          padding: isFullScreen
-              ? EdgeInsets.zero
-              : padding.copyWith(top: 0, bottom: 0),
-          child: childWhenDisabledLandscapeInner(isFullScreen),
+      return _wrapSideTint(
+        SimpleScaffold(
+          backgroundColor: _sideBgColor,
+          appBar: removeAppBar(isFullScreen)
+              ? null
+              : SimpleAppBar(
+                  height: padding.top,
+                  brightness: colorScheme.brightness,
+                ),
+          body: Padding(
+            padding: isFullScreen
+                ? EdgeInsets.zero
+                : padding.copyWith(top: 0, bottom: 0),
+            child: childWhenDisabledLandscapeInner(isFullScreen),
+          ),
         ),
       );
     },
   );
+
+  // 分栏两侧浅色下垫固定浅灰，不跟系统取色
+  late final bool _tintSides = Pref.videoSideTint;
+  static const _sideTint = Color(0xFFF4F4F5);
+  ThemeData? _sideTintTheme;
+
+  /// 竖屏视频分栏的侧栏。桌面端最左边那栏顶上放返回键
+  Widget _sidePanel(Widget child, {required bool leftmost}) {
+    if (!leftmost || !PlatformUtils.isDesktop) return child;
+    return Column(
+      children: [
+        SizedBox(
+          height: 45,
+          child: Row(
+            children: [
+              const SizedBox(width: 4),
+              IconButton(
+                tooltip: '返回',
+                onPressed: Get.back,
+                icon: const Icon(Icons.arrow_back),
+              ),
+              IconButton(
+                tooltip: '返回主页',
+                onPressed: videoDetailController.plPlayerController.onCloseAll,
+                icon: const Icon(Icons.home_outlined),
+              ),
+            ],
+          ),
+        ),
+        Expanded(child: child),
+      ],
+    );
+  }
+
+  Widget _splitSide(double ratio, Widget child) => ratio < 1
+      ? _sidePanel(child, leftmost: _columns.endsWith('V'))
+      : child;
 
   Widget childSplit(double ratio) {
     final double videoHeight = maxHeight - padding.vertical;
     final double width = videoHeight * ratio;
     final videoWidth = isFullScreen ? maxWidth : width;
     final introWidth = maxWidth - width - padding.horizontal;
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
+    final children = [
         SizedBox(
           width: videoWidth,
           height: videoHeight,
@@ -1077,7 +1139,7 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
           child: SizedBox(
             width: introWidth,
             height: maxHeight - padding.top,
-            child: MiniScaffold(
+            child: _splitSide(ratio, MiniScaffold(
               key: videoDetailController.childKey,
               body: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -1098,10 +1160,15 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
                   ),
                 ],
               ),
-            ),
+            )),
           ),
         ),
-      ],
+    ];
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: ratio < 1 && _columns.endsWith('V')
+          ? children.reversed.toList()
+          : children,
     );
   }
 
@@ -1109,25 +1176,28 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
     if (enableVerticalExpand) {
       return Obx(() {
         if (videoDetailController.isVertical.value && !isPortrait) {
+          if (_columns.length == 2) return childSplit(videoDetailController.verticalRatio.value);
           final double videoHeight = maxHeight - padding.vertical;
-          final double width = videoHeight / Style.aspectRatio16x9;
+          final double width =
+              videoHeight * videoDetailController.verticalRatio.value;
           final videoWidth = isFullScreen ? maxWidth : width;
-          final introWidth = (maxWidth - padding.horizontal - width) * 0.5;
+          final sideWidth = maxWidth - padding.horizontal - width;
+          final introWidth = sideWidth * _introRatio;
           final introHeight = maxHeight - padding.top;
-          return Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
+          final columns = {
+            'I':
               Offstage(
                 offstage: isFullScreen,
                 child: SizedBox(
                   width: introWidth,
                   height: introHeight,
-                  child: videoIntro(
+                  child: _sidePanel(leftmost: _columns.startsWith('I'), videoIntro(
                     width: introWidth,
                     height: introHeight,
-                  ),
+                  )),
                 ),
               ),
+            'V':
               SizedBox(
                 width: videoWidth,
                 height: videoHeight,
@@ -1136,12 +1206,13 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
                   height: videoHeight,
                 ),
               ),
+            'R':
               Offstage(
                 offstage: isFullScreen,
                 child: SizedBox(
-                  width: introWidth,
+                  width: sideWidth - introWidth,
                   height: introHeight,
-                  child: MiniScaffold(
+                  child: _sidePanel(leftmost: _columns.startsWith('R'), MiniScaffold(
                     key: videoDetailController.childKey,
                     body: Column(
                       children: [
@@ -1158,10 +1229,13 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
                         ),
                       ],
                     ),
-                  ),
+                  )),
                 ),
               ),
-            ],
+          };
+          return Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [for (final e in _columns.split('')) columns[e]!],
           );
         }
 
@@ -1183,7 +1257,7 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
       width = maxWidth - clampDouble(maxWidth - width, 280, 425);
     }
     final videoWidth = isFullScreen ? maxWidth : width;
-    final double height = width / Style.aspectRatio16x9;
+    final double height = width * 0.5625;
     final videoHeight = isFullScreen
         ? maxHeight - (isWindowMode && !isPortrait ? 0 : padding.top)
         : height;
@@ -1276,18 +1350,21 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
 
   Widget get childWhenDisabledAlmostSquare => Obx(() {
     final isFullScreen = this.isFullScreen;
-    return SimpleScaffold(
-      appBar: removeAppBar(isFullScreen)
-          ? null
-          : SimpleAppBar(
-              height: padding.top,
-              brightness: colorScheme.brightness,
-            ),
-      body: Padding(
-        padding: isFullScreen
-            ? EdgeInsets.zero
-            : padding.copyWith(top: 0, bottom: 0),
-        child: childWhenDisabledAlmostSquareInner(isFullScreen),
+    return _wrapSideTint(
+      SimpleScaffold(
+        backgroundColor: _sideBgColor,
+        appBar: removeAppBar(isFullScreen)
+            ? null
+            : SimpleAppBar(
+                height: padding.top,
+                brightness: colorScheme.brightness,
+              ),
+        body: Padding(
+          padding: isFullScreen
+              ? EdgeInsets.zero
+              : padding.copyWith(top: 0, bottom: 0),
+          child: childWhenDisabledAlmostSquareInner(isFullScreen),
+        ),
       ),
     );
   });
@@ -2150,7 +2227,7 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
             showEpisodes: showEpisodes,
             onShowMemberPage: onShowMemberPage,
             isPortrait: isPortrait,
-            isHorizontal: isHorizontal ?? width! / height! >= kScreenRatio,
+            isHorizontal: isHorizontal ?? width! >= height! * kScreenRatio,
           ),
           if (needRelated && videoDetailController.showRelatedVideo) ...[
             SliverToBoxAdapter(
