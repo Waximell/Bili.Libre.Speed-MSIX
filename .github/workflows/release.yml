@@ -3,728 +3,268 @@ name: 构建与发布
 on:
   workflow_dispatch:
     inputs:
-      build_android:
-        description: "Build Android"
-        required: false
-        default: true
-        type: boolean
-      build_ios:
-        description: "Build iOS"
-        required: false
-        default: false
-        type: boolean
-      build_mac:
-        description: "Build macOS"
-        required: false
-        default: false
-        type: boolean
-      build_linux_x64:
-        description: "Build Linux x64"
-        required: false
-        default: false
-        type: boolean
-      build_win_x64:
-        description: "Build Windows x64 (安装包)"
-        required: false
-        default: true
-        type: boolean
-      build_win_x64_portable:
-        description: "Build Windows x64 (便携RAR)"
-        required: false
-        default: false
-        type: boolean
-      use_local_7940hx:
-        description: "使用哥哥科技的 AMD 7940HX 编译"
-        required: false
-        default: false
-        type: boolean
-      build_win_arm64:
-        description: "Build Windows ARM64 (WoA Native AOT)"
-        required: false
-        default: false
-        type: boolean
-      tag:
-        description: "Release tag；留空则只构建，不发布"
-        required: false
-        default: ""
-        type: string
-      build_number:
-        description: "Build number；0 = 自动"
-        required: false
-        default: "0"
-        type: string
-      release_notes:
-        description: "Release notes（换行输入两个分号 ;; ，空一行输入 ;;;;）"
-        required: false
-        default: ""
-        type: string
-      extra_tags:
-        description: "附带展示的旧版 tag（空格或逗号分隔，网页隐藏、客户端展开；留空不附带）"
-        required: false
-        default: ""
-        type: string
-      publish_at:
-        description: "定时发布时间（0000-2359；2400 = 立即发布）"
-        required: false
-        default: "2400"
-        type: string
-      meta:
-        description: "时间,版本,参数"
-        required: false
-        default: "0,0,0"
-        type: string
+      build_android: {type: boolean, default: true, description: Build Android}
+      build_ios: {type: boolean, default: false, description: Build iOS}
+      build_mac: {type: boolean, default: false, description: Build macOS}
+      build_linux_x64: {type: boolean, default: false, description: Build Linux x64}
+      build_win_x64: {type: boolean, default: true, description: Build Windows x64 (安装包)}
+      build_win_x64_portable: {type: boolean, default: false, description: Build Windows x64 (便携RAR)}
+      use_local_7940hx: {type: boolean, default: false, description: 使用哥哥科技的 AMD 7940HX 编译}
+      build_win_arm64: {type: boolean, default: false, description: Build Windows ARM64 (WoA Native AOT)}
+      tag: {type: string, default: "", description: Release tag；留空则只构建，不发布}
+      build_number: {type: string, default: "0", description: Build number；0 = 自动}
+      release_notes: {type: string, default: "", description: "Release notes（换行输入两个分号 ;; ，空一行输入 ;;;;）"}
+      extra_tags: {type: string, default: "", description: 附带展示的旧版 tag（空格或逗号分隔，网页隐藏、客户端展开）}
+      publish_at: {type: string, default: "2400", description: 定时发布时间（0000-2359；2400 = 立即发布）}
+      meta: {type: string, default: "0,0,0", description: "时间,版本,参数"}
 
 permissions:
   contents: read
 
 env:
-  version: ""
-  artifact_version: ""
+  TAG: ${{ inputs.tag }}
+  RELEASE_TAG_OVERRIDE: ${{ inputs.tag }}
+  BUILD_NUMBER_OVERRIDE: ${{ inputs.build_number }}
+  PYTHONUTF8: 1
+
+defaults:
+  run:
+    shell: pwsh
 
 jobs:
   validate:
     name: 检查发布条件
     runs-on: ${{ inputs.use_local_7940hx && 'self-hosted' || 'ubuntu-latest' }}
     outputs:
-      mac_ts: ${{ steps.check.outputs.mac_ts }}
-      ios_ts: ${{ steps.check.outputs.ios_ts }}
-      is_release: ${{ steps.check.outputs.is_release }}
-      publish_epoch: ${{ steps.check.outputs.publish_epoch }}
+      is_release: ${{ inputs.tag != '' && inputs.build_android && inputs.build_win_x64 && inputs.build_win_x64_portable }}
+      publish_epoch: ${{ steps.clock.outputs.publish_epoch }}
+      mac_ts: ${{ steps.clock.outputs.mac_ts }}
+      ios_ts: ${{ steps.clock.outputs.ios_ts }}
     steps:
-      - name: Checkout
+      - &checkout
         uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
-      - name: Validate
-        id: check
-        shell: pwsh
+      - name: 定时间
+        id: clock
         env:
-          TAG: ${{ inputs.tag }}
-          BUILD_NUMBER: ${{ inputs.build_number }}
-          BUILD_ANDROID: ${{ inputs.build_android }}
-          BUILD_WIN_X64: ${{ inputs.build_win_x64 }}
-          BUILD_WIN_X64_PORTABLE: ${{ inputs.build_win_x64_portable }}
           PUBLISH_AT: ${{ inputs.publish_at }}
-          ENV_ADMIN_TOKEN: ${{ secrets.SCHEDULE_RELEASE_TOKEN }}
-          GH_TOKEN: ${{ github.token }}
         run: |
-          $ErrorActionPreference = 'Stop'
+          if ($env:TAG -and (git tag -l $env:TAG)) { throw "Tag $env:TAG 已存在" }
 
-          if ($env:BUILD_NUMBER -notmatch '^(0|[1-9][0-9]*)$') {
-            Write-Host 'Build number 必须是 0 或正整数。'
-            exit 1
+          $now = [DateTimeOffset]::UtcNow.ToOffset('08:00:00')
+          $epoch = 0
+          if ($env:PUBLISH_AT -ne '2400') {
+            $target = [DateTimeOffset]::new($now.Date + [datetime]::ParseExact($env:PUBLISH_AT, 'HHmm', $null).TimeOfDay, $now.Offset)
+            if ($target -le $now) { $target = $target.AddDays(1) }
+            $epoch = $target.ToUnixTimeSeconds()
           }
 
-          $publishAt = if ($null -eq $env:PUBLISH_AT) { '' } else { $env:PUBLISH_AT.Trim() }
-          if ($publishAt -notmatch '^([01][0-9][0-5][0-9]|2[0-3][0-5][0-9]|2400)$') {
-            Write-Host '定时发布时间必须是武汉时间 0000-2359，或 2400（立即发布）。'
-            exit 1
-          }
+          "publish_epoch=$epoch" >> $env:GITHUB_OUTPUT
+          "mac_ts={0}{1:D3}{2}" -f $now.ToString('yy'), $now.DayOfYear, $now.ToString('HHmm') >> $env:GITHUB_OUTPUT
+          "ios_ts=$($now.ToString('yyMMdd-HHmmss'))" >> $env:GITHUB_OUTPUT
 
-          if (-not [string]::IsNullOrEmpty($env:TAG)) {
-            $escapedTag = [Uri]::EscapeDataString($env:TAG)
-            $uri = "https://api.github.com/repos/$($env:GITHUB_REPOSITORY)/releases/tags/$escapedTag"
-            $headers = @{
-              Authorization = "Bearer $($env:GH_TOKEN)"
-              Accept        = 'application/vnd.github+json'
-              'User-Agent'  = 'PiliBro-CI'
-            }
-            $releaseExists = $false
-            try {
-              $resp = Invoke-WebRequest -Uri $uri -Headers $headers -Method Get
-              if ($resp.StatusCode -eq 200) { $releaseExists = $true }
-            } catch {
-              $code = $_.Exception.Response.StatusCode.value__
-              if ($code -ne 404) {
-                throw "检查 Release $($env:TAG) 失败（HTTP $code）：$($_.Exception.Message)"
-              }
-            }
-            if ($releaseExists) {
-              Write-Host "Release $($env:TAG) 已存在。"
-              exit 1
-            }
+      - name: 同步 BroTech 配套文件
+        if: inputs.tag != ''
+        shell: bash
+        run: tool/sync_brotech.sh
 
-            & git rev-parse -q --verify "refs/tags/$($env:TAG)" *> $null
-            if ($LASTEXITCODE -eq 0) {
-              Write-Host "Tag $($env:TAG) 已存在。"
-              exit 1
-            }
-            $global:LASTEXITCODE = 0
-
-            if (-not (Test-Path -LiteralPath '.vscode/laptop.svg' -PathType Leaf)) {
-              Write-Host '.vscode/laptop.svg 不存在，无法生成稳定的 Release 图标链接。'
-              exit 1
-            }
-          }
-
-          $isRelease = (-not [string]::IsNullOrEmpty($env:TAG)) -and
-            ($env:BUILD_ANDROID -eq 'true') -and
-            ($env:BUILD_WIN_X64 -eq 'true') -and
-            ($env:BUILD_WIN_X64_PORTABLE -eq 'true')
-          "is_release=$($isRelease.ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
-
-          $cst = [DateTimeOffset]::UtcNow.ToOffset([TimeSpan]::FromHours(8))
-          $macTs = '{0}{1:D3}{2}' -f $cst.ToString('yy'), $cst.DayOfYear, $cst.ToString('HHmm')
-          $iosTs = $cst.ToString('yyMMdd-HHmmss')
-          "mac_ts=$macTs" >> $env:GITHUB_OUTPUT
-          "ios_ts=$iosTs" >> $env:GITHUB_OUTPUT
-          $publishEpoch = 0
-          if ($isRelease -and $publishAt -ne '2400') {
-            if ([string]::IsNullOrWhiteSpace($env:ENV_ADMIN_TOKEN)) {
-              Write-Host '已设置定时发布，仓库尚未配置 SCHEDULE_RELEASE_TOKEN 密钥。'
-              exit 1
-            }
-            $target = [DateTimeOffset]::new(
-              $cst.Year, $cst.Month, $cst.Day,
-              [int]$publishAt.Substring(0, 2),
-              [int]$publishAt.Substring(2, 2),
-              0,
-              [TimeSpan]::FromHours(8)
-            )
-            if ($target -le $cst) {
-              $target = $target.AddDays(1)
-            }
-            $publishEpoch = $target.ToUnixTimeSeconds()
-            Write-Host "已锁定定时发布时间：$($target.ToString('yyyy-MM-dd HH:mm:ss')) (UTC+8)"
-          }
-          "publish_epoch=$publishEpoch" >> $env:GITHUB_OUTPUT
-          exit 0
+      - if: inputs.tag != ''
+        uses: actions/upload-artifact@v7
+        with:
+          name: brotech-companion
+          path: assets/BroTech
+          retention-days: 1
 
   android:
     name: Android
     needs: validate
-    if: ${{ inputs.build_android }}
-    runs-on: ubuntu-latest
+    if: inputs.build_android
+    # 本机只有一台：勾了 Windows 就让给 Windows
+    runs-on: ${{ inputs.use_local_7940hx && !inputs.build_win_x64 && !inputs.build_win_x64_portable && 'self-hosted' || 'ubuntu-latest' }}
+    env:
+      IS_RELEASE: ${{ needs.validate.outputs.is_release }}
     steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
+      - *checkout
 
-      - name: Sync BroTech companion files
-        if: ${{ inputs.tag != '' }}
-        shell: bash
-        run: tool/sync_brotech.sh
-
-      - name: Setup Java
+      - if: runner.environment == 'github-hosted'
         uses: actions/setup-java@v6
         with:
-          distribution: "zulu"
-          java-version: "17"
-          cache: "gradle"
+          distribution: zulu
+          java-version: 17
+          cache: gradle
           cache-dependency-path: |
             android/*.gradle*
             android/**/gradle-wrapper.properties
 
-      - name: Read Flutter version
-        id: flutter_ver
-        shell: bash
+      - name: 本机 Android 环境
+        if: runner.environment == 'self-hosted'
         run: |
-          ver=$(sed -nE "s/^[[:space:]]*flutter:[[:space:]]*['\"]?([^'\"#[:space:]]+).*/\1/p" pubspec.yaml | head -n 1)
-          [ -n "$ver" ] || { echo "Flutter version not found in pubspec.yaml"; exit 1; }
-          echo "version=$ver" >> "$GITHUB_OUTPUT"
+          $jdk = $env:JAVA_HOME ?? 'D:\Program Files\Zulu\zulu-17'
+          $sdk = $env:ANDROID_HOME ?? 'G:\AndroidSDK'
+          "JAVA_HOME=$jdk", "ANDROID_HOME=$sdk", "ANDROID_SDK_ROOT=$sdk", "PUB_CACHE=$env:RUNNER_TEMP\..\..\_pub" >> $env:GITHUB_ENV
+          "$jdk\bin" >> $env:GITHUB_PATH
+          if ($proxy = $env:HTTPS_PROXY ?? $env:HTTP_PROXY) {
+            $u = [Uri]($proxy -match '://' ? $proxy : "http://$proxy")
+            "JAVA_TOOL_OPTIONS=$env:JAVA_TOOL_OPTIONS -Dhttp.proxyHost=$($u.Host) -Dhttp.proxyPort=$($u.Port) -Dhttps.proxyHost=$($u.Host) -Dhttps.proxyPort=$($u.Port)" >> $env:GITHUB_ENV
+          }
+          Add-Content android/gradle.properties "`nkotlin.incremental=false"
 
-      - name: Setup Flutter
-        uses: subosito/flutter-action@v2
-        with:
-          channel: stable
-          flutter-version: ${{ steps.flutter_ver.outputs.version }}
-          cache: ${{ inputs.tag == '' }}
+      - &setup
+        uses: ./.github/actions/setup
 
-      - name: Apply Patch
-        shell: pwsh
-        run: lib/scripts/patch.ps1 android
+      - run: lib/scripts/patch.ps1 android
+      - run: lib/scripts/patch_media_kit_android_decoder_lab.ps1
 
-      - name: Apply media_kit Android decoder lab hook
-        shell: pwsh
-        run: lib/scripts/patch_media_kit_android_decoder_lab.ps1
-
-      - name: Write fixed Android signing key
-        env:
+      - name: 写入签名密钥
+        env: &signing
           SIGN_KEYSTORE_BASE64: ${{ secrets.SIGN_KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-        shell: bash
         run: |
-          test -n "$SIGN_KEYSTORE_BASE64" || { echo "Missing SIGN_KEYSTORE_BASE64"; exit 1; }
-          test -n "$KEYSTORE_PASSWORD" || { echo "Missing KEYSTORE_PASSWORD"; exit 1; }
-          test -n "$KEY_ALIAS" || { echo "Missing KEY_ALIAS"; exit 1; }
-          test -n "$KEY_PASSWORD" || { echo "Missing KEY_PASSWORD"; exit 1; }
-          echo "$SIGN_KEYSTORE_BASE64" | base64 --decode > android/app/key.jks
-          {
-            echo storeFile='key.jks'
-            echo storePassword="$KEYSTORE_PASSWORD"
-            echo keyAlias="$KEY_ALIAS"
-            echo keyPassword="$KEY_PASSWORD"
-          } > android/key.properties
+          [IO.File]::WriteAllBytes('android/app/key.jks', [Convert]::FromBase64String($env:SIGN_KEYSTORE_BASE64))
+          @"
+          storeFile=key.jks
+          storePassword=$env:KEYSTORE_PASSWORD
+          keyAlias=$env:KEY_ALIAS
+          keyPassword=$env:KEY_PASSWORD
+          "@ | Set-Content android/key.properties
 
-      - name: Set and Extract version
-        shell: pwsh
-        env:
-          BUILD_NUMBER_OVERRIDE: ${{ inputs.build_number }}
-          RELEASE_TAG_OVERRIDE: ${{ inputs.tag }}
-        run: lib/scripts/build.ps1 android
+      - run: lib/scripts/build.ps1 android
 
-      - name: Build Android
-        if: ${{ needs.validate.outputs.is_release == 'true' }}
-        shell: bash
-        run: flutter build apk --release --split-per-abi --dart-define-from-file=pili_release.json --no-pub
+      # 发版编全部 ABI，试编只编 arm64
+      - run: flutter build apk --release ${{ env.IS_RELEASE != 'true' && '--target-platform=android-arm64' || '' }} --split-per-abi --dart-define-from-file=pili_release.json --no-pub
 
-      - name: Build Android (arm64-v8a)
-        if: ${{ needs.validate.outputs.is_release != 'true' }}
-        shell: bash
-        run: flutter build apk --release --target-platform android-arm64 --split-per-abi --dart-define-from-file=pili_release.json --no-pub
-
-      - name: Repack and sign Android APKs
-        shell: bash
-        env:
-          ARTIFACT_VERSION: ${{ env.artifact_version }}
-          IS_RELEASE: ${{ needs.validate.outputs.is_release }}
-          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+      - name: 准备 ECT
+        if: env.IS_RELEASE == 'true' || runner.environment == 'self-hosted'
         run: |
-          set -euo pipefail
-          shopt -s nullglob
-          command -v 7z >/dev/null || { echo "Missing 7z" >&2; exit 1; }
-          build_tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
-          zipalign="$build_tools/zipalign"
-          apksigner="$build_tools/apksigner"
-          apks=(build/app/outputs/flutter-apk/app-*-release.apk)
-          [ ${#apks[@]} -gt 0 ] || { echo "No built APKs found" >&2; exit 1; }
-          raw64_src="build/app/outputs/flutter-apk/app-arm64-v8a-release.apk"
-          raw64="PiliBro_android_${ARTIFACT_VERSION}_arm64-full.apk"
-          test -f "$raw64_src" || { echo "Missing $raw64_src" >&2; exit 1; }
-          cp "$raw64_src" "$raw64"
-          "$zipalign" -c -P 16 4 "$raw64"
-          "$apksigner" verify "$raw64" >/dev/null
-
-          tmp_dir=$(mktemp -d)
-          trap 'rm -rf "$tmp_dir"' EXIT
-          [ "$IS_RELEASE" = "true" ] && threads=2 || threads=on
-
-          repack_apk() {
-            local abi="$1" src="$2" dst="$3" wd="$tmp_dir/$1" t0
-            t0=$(date +%s)
-            mkdir -p "$wd/files"
-            python3 - "$src" "$wd" <<'PY'
-          import os, struct, sys, zipfile
-
-          def patch_manifest(raw: bytes) -> bytes:
-              b = bytearray(raw)
-              t, h, s = struct.unpack_from("<HHI", b, 0)
-              assert t == 3 and h == 8 and s == len(b), "invalid AXML header"
-              off, attr_idx, strs, hits = h, -1, [], 0
-              while off < s:
-                  ct, ch, cs = struct.unpack_from("<HHI", b, off)
-                  assert cs + 1 > ch > 7 and off + cs < s + 1, "corrupt AXML chunk"
-                  if ct == 0x0001 and not strs:
-                      cnt, _, flg, sstart = struct.unpack_from("<4I", b, off + 8)
-                      utf8 = flg & 0x100
-                      for i in range(cnt):
-                          p = off + sstart + struct.unpack_from("<I", b, off + ch + i * 4)[0]
-                          if utf8:
-                              for _ in range(2):
-                                  n = b[p]
-                                  p += 1
-                                  if n & 0x80:
-                                      n = ((n & 0x7F) << 8) | b[p]
-                                      p += 1
-                              strs.append(bytes(b[p:p + n]).decode("utf-8", "replace"))
-                          else:
-                              n = struct.unpack_from("<H", b, p)[0]
-                              p += 2
-                              if n & 0x8000:
-                                  n = ((n & 0x7FFF) << 16) | struct.unpack_from("<H", b, p)[0]
-                                  p += 2
-                              strs.append(bytes(b[p:p + n * 2]).decode("utf-16le", "replace"))
-                  elif ct == 0x0180:
-                      ids = struct.unpack_from(f"<{(cs - ch) // 4}I", b, off + ch)
-                      if 0x010104EA in ids:
-                          attr_idx = ids.index(0x010104EA)
-                  elif ct == 0x0102:
-                      name, astart, asize, acnt = struct.unpack_from("<iHHH", b, off + ch + 4)
-                      if -1 < name < len(strs) and strs[name] == "application" and attr_idx > -1:
-                          base = off + ch + astart
-                          for i in range(acnt):
-                              ao = base + i * asize
-                              aname, _, _, _, atype, adata = struct.unpack_from("<iiHBBI", b, ao + 4)
-                              if aname == attr_idx:
-                                  assert atype == 0x12 and adata == 0, f"unexpected extractNativeLibs: type={atype:#x} data={adata:#x}"
-                                  struct.pack_into("<I", b, ao + 16, 0xFFFFFFFF)
-                                  hits += 1
-                  off += cs
-              assert hits == 1, f"expected 1 extractNativeLibs attribute on <application>, found {hits}"
-              return bytes(b)
-
-          src, wd = sys.argv[1], sys.argv[2]
-          out = os.path.join(wd, "files")
-          deflated, stored = [], []
-          with zipfile.ZipFile(src, "r") as zf:
-              for i in zf.infolist():
-                  if i.is_dir():
-                      continue
-                  n = i.filename
-                  u = n.upper()
-                  if u.startswith("META-INF/") and "/" not in n[9:] and (
-                      u == "META-INF/MANIFEST.MF" or u.endswith((".SF", ".RSA", ".DSA", ".EC"))
-                  ):
-                      continue
-                  t = os.path.join(out, n)
-                  os.makedirs(os.path.dirname(t), exist_ok=True)
-                  data = zf.read(i)
-                  if n == "AndroidManifest.xml":
-                      data = patch_manifest(data)
-                  with open(t, "wb") as d:
-                      d.write(data)
-                  if (n.startswith("lib/") and n.endswith(".so")) or (
-                      i.compress_type != zipfile.ZIP_STORED and n != "resources.arsc"
-                  ):
-                      deflated.append(n)
-                  else:
-                      stored.append(n)
-          open(os.path.join(wd, "deflated.lst"), "w", encoding="utf-8").write("\n".join(deflated) + "\n")
-          if stored:
-              open(os.path.join(wd, "stored.lst"), "w", encoding="utf-8").write("\n".join(stored) + "\n")
-          PY
-            (
-              cd "$wd/files"
-              7z a -tzip -mm=Deflate -mx=9 -mfb=258 -mpass=15 "-mmt=$threads" -scsUTF-8 "$wd/repacked.apk" "@$wd/deflated.lst" >/dev/null
-              if [ -s "$wd/stored.lst" ]; then
-                7z a -tzip -mx=0 -scsUTF-8 "$wd/repacked.apk" "@$wd/stored.lst" >/dev/null
-              fi
-            )
-            "$zipalign" -f 4 "$wd/repacked.apk" "$wd/aligned.apk"
-            "$zipalign" -c 4 "$wd/aligned.apk"
-            "$apksigner" sign \
-              --ks android/app/key.jks \
-              --ks-key-alias "$KEY_ALIAS" \
-              --ks-pass env:KEYSTORE_PASSWORD \
-              --key-pass env:KEY_PASSWORD \
-              --v1-signing-enabled true \
-              --v2-signing-enabled true \
-              --v3-signing-enabled true \
-              --v4-signing-enabled false \
-              --out "$dst" \
-              "$wd/aligned.apk"
-            "$apksigner" verify "$dst" >/dev/null
-            printf '[%s] %ss | %s -> %s bytes\n' "$abi" "$(($(date +%s) - t0))" "$(stat -c%s "$src")" "$(stat -c%s "$dst")"
+          $PSNativeCommandUseErrorActionPreference = $true
+          if ($IsWindows) {
+            $ect = "$env:RUNNER_TEMP\ect-0.9.5\ect.exe"
+            if (-not (Test-Path $ect)) {
+              Invoke-WebRequest https://github.com/fhanau/Efficient-Compression-Tool/releases/download/v0.9.5/ect-0.9.5-win64.zip -OutFile "$env:RUNNER_TEMP\ect.zip"
+              Expand-Archive "$env:RUNNER_TEMP\ect.zip" (Split-Path $ect) -Force
+            }
+          } else {
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends nasm
+            git clone --depth 1 --recursive https://github.com/fhanau/Efficient-Compression-Tool.git "$env:RUNNER_TEMP/ect"
+            cmake -S "$env:RUNNER_TEMP/ect/src" -B "$env:RUNNER_TEMP/ect/build" -DCMAKE_BUILD_TYPE=Release
+            cmake --build "$env:RUNNER_TEMP/ect/build" -j
+            $ect = "$env:RUNNER_TEMP/ect/build/ect"
           }
+          "ECT_EXE=$ect" >> $env:GITHUB_ENV
 
-          pids=()
-          for src in "${apks[@]}"; do
-            abi="${src##*app-}"
-            abi="${abi%-release.apk}"
-            repack_apk "$abi" "$src" "PiliBro_android_${ARTIFACT_VERSION}_${abi}.apk" &
-            pids+=($!)
-          done
-          rc=0
-          for pid in "${pids[@]}"; do
-            wait "$pid" || rc=1
-          done
-          exit "$rc"
+      - name: 重打包并签名
+        env: *signing
+        run: python lib/scripts/repack_apk.py
 
-      - name: Upload Android
-        if: ${{ needs.validate.outputs.is_release == 'true' }}
-        uses: actions/upload-artifact@v7
+      # 试编只有一个 arm64 包，不套 zip 直接传
+      - uses: actions/upload-artifact@v7
         with:
           name: release-android
           path: PiliBro_android_*.apk
-          if-no-files-found: error
-          retention-days: 7
-
-      - name: Upload Android (APK)
-        if: ${{ needs.validate.outputs.is_release != 'true' }}
-        uses: actions/upload-artifact@v7
-        with:
-          name: PiliBro_android_${{ env.artifact_version }}_arm64-v8a.apk
-          path: PiliBro_android_*_arm64-v8a.apk
-          archive: false
-          if-no-files-found: error
-          retention-days: 7
-
-      - name: Upload Android (APK, full)
-        if: ${{ needs.validate.outputs.is_release != 'true' }}
-        uses: actions/upload-artifact@v7
-        with:
-          name: PiliBro_android_${{ env.artifact_version }}_arm64-full.apk
-          path: PiliBro_android_*_arm64-full.apk
-          archive: false
-          if-no-files-found: error
+          archive: ${{ env.IS_RELEASE == 'true' }}
           retention-days: 7
 
   ios_arm:
     name: iOS (ARM preferred)
     needs: validate
-    if: ${{ inputs.build_ios }}
+    if: inputs.build_ios
     runs-on: macos-26
-    continue-on-error: true
     outputs:
-      runner_started: ${{ steps.runner_marker.outputs.started }}
-      build_succeeded: ${{ steps.build_success.outputs.succeeded }}
+      runner_started: ${{ steps.marker.outputs.started }}
+    env: &ios_env
+      WORKFLOW_START_IOS: ${{ needs.validate.outputs.ios_ts }}
     steps: &ios_steps
-      - name: Mark runner started
-        id: runner_marker
+      - &marker
+        id: marker
         shell: bash
         run: echo "started=true" >> "$GITHUB_OUTPUT"
+      - *checkout
+      - *setup
+      - run: lib/scripts/build.ps1 ios
+      - run: lib/scripts/patch.ps1 iOS
 
-      - name: Checkout
-        uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-
-      - name: Sync BroTech companion files
-        if: ${{ inputs.tag != '' }}
-        shell: bash
-        run: tool/sync_brotech.sh
-
-      - name: Read Flutter version
-        id: flutter_ver
+      - name: 编译并封装 IPA
         shell: bash
         run: |
-          ver=$(sed -nE "s/^[[:space:]]*flutter:[[:space:]]*['\"]?([^'\"#[:space:]]+).*/\1/p" pubspec.yaml | head -n 1)
-          [ -n "$ver" ] || { echo "Flutter version not found in pubspec.yaml"; exit 1; }
-          echo "version=$ver" >> "$GITHUB_OUTPUT"
-
-      - name: Setup Flutter
-        uses: subosito/flutter-action@v2
-        with:
-          channel: stable
-          flutter-version: ${{ steps.flutter_ver.outputs.version }}
-          cache: ${{ inputs.tag == '' }}
-
-      - name: Set and Extract version
-        shell: pwsh
-        env:
-          BUILD_NUMBER_OVERRIDE: ${{ inputs.build_number }}
-          RELEASE_TAG_OVERRIDE: ${{ inputs.tag }}
-          WORKFLOW_START_IOS: ${{ needs.validate.outputs.ios_ts }}
-        run: lib/scripts/build.ps1 ios
-
-      - name: Apply Patch
-        shell: pwsh
-        run: lib/scripts/patch.ps1 iOS
-
-      - name: Build iOS
-        shell: bash
-        run: |
-          set -euo pipefail
           flutter build ios --release --no-codesign --dart-define-from-file=pili_release.json --no-pub
-          SEVENZIP=$(command -v 7zz || command -v 7z || true)
-          if [ -z "$SEVENZIP" ]; then
-            HOMEBREW_NO_AUTO_UPDATE=1 brew install sevenzip
-            SEVENZIP=$(command -v 7zz || command -v 7z)
-          fi
-          rm -rf ipa_stage
+          command -v 7zz || HOMEBREW_NO_AUTO_UPDATE=1 brew install sevenzip
           mkdir -p ipa_stage/Payload
           cp -a build/ios/iphoneos/Runner.app ipa_stage/Payload/
           find ipa_stage/Payload/Runner.app/Frameworks -type d -name "*.framework" -exec codesign --force --sign - --preserve-metadata=identifier,entitlements {} \;
-          (cd ipa_stage && "$SEVENZIP" a -tzip -mx=9 -mfb=258 -mpass=15 -mmt=on "../PiliBro_ios_${{ env.artifact_version }}.ipa" Payload/Runner.app)
+          cd ipa_stage && 7zz a -tzip -mx=9 -mfb=258 -mpass=15 -mmt=on "../PiliBro_ios_${{ env.artifact_version }}.ipa" Payload/Runner.app
 
-      - name: Upload iOS
-        uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@v7
         with:
           name: release-ios
           path: PiliBro_ios_*.ipa
-          if-no-files-found: error
           retention-days: 7
-
-      - name: Mark iOS build succeeded
-        id: build_success
-        if: ${{ success() }}
-        shell: bash
-        run: echo "succeeded=true" >> "$GITHUB_OUTPUT"
 
   ios_intel_fallback:
     name: iOS (Intel fallback)
     needs: [validate, ios_arm]
-    if: ${{ !cancelled() && inputs.build_ios && needs.validate.result == 'success' && needs.ios_arm.outputs.runner_started != 'true' }}
+    if: ${{ !cancelled() && inputs.build_ios && needs.validate.result == 'success' && !needs.ios_arm.outputs.runner_started }}
     runs-on: macos-26-intel
-    outputs:
-      build_succeeded: ${{ steps.build_success.outputs.succeeded }}
+    env: *ios_env
     steps: *ios_steps
-
-  ios:
-    name: iOS
-    needs: [validate, ios_arm, ios_intel_fallback]
-    if: ${{ !cancelled() && inputs.build_ios && needs.validate.result == 'success' }}
-    runs-on: ubuntu-latest
-    steps:
-      - name: Confirm an iOS build succeeded
-        shell: bash
-        env:
-          ARM_BUILD_SUCCEEDED: ${{ needs.ios_arm.outputs.build_succeeded }}
-          INTEL_BUILD_SUCCEEDED: ${{ needs.ios_intel_fallback.outputs.build_succeeded }}
-        run: |
-          if [[ "$ARM_BUILD_SUCCEEDED" == "true" || "$INTEL_BUILD_SUCCEEDED" == "true" ]]; then
-            echo "iOS build succeeded."
-          else
-            echo "::error::The ARM runner started but the build failed, or the Intel fallback failed."
-            exit 1
-          fi
 
   mac_arm:
     name: macOS (ARM preferred)
     needs: validate
-    if: ${{ inputs.build_mac }}
+    if: inputs.build_mac
     runs-on: macos-26
-    continue-on-error: true
     outputs:
-      runner_started: ${{ steps.runner_marker.outputs.started }}
-      build_succeeded: ${{ steps.build_success.outputs.succeeded }}
+      runner_started: ${{ steps.marker.outputs.started }}
+    env: &mac_env
+      WORKFLOW_START_MAC: ${{ needs.validate.outputs.mac_ts }}
     steps: &mac_steps
-      - name: Mark runner started
-        id: runner_marker
-        shell: bash
-        run: echo "started=true" >> "$GITHUB_OUTPUT"
+      - *marker
+      - *checkout
+      - *setup
+      - run: lib/scripts/build.ps1 macos
+      - run: lib/scripts/patch.ps1 macOS
+      - run: flutter build macos --release --dart-define-from-file=pili_release.json --no-pub
 
-      - name: Checkout
-        uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-
-      - name: Sync BroTech companion files
-        if: ${{ inputs.tag != '' }}
-        shell: bash
-        run: tool/sync_brotech.sh
-
-      - name: Read Flutter version
-        id: flutter_ver
+      - name: 打 DMG
         shell: bash
         run: |
-          ver=$(sed -nE "s/^[[:space:]]*flutter:[[:space:]]*['\"]?([^'\"#[:space:]]+).*/\1/p" pubspec.yaml | head -n 1)
-          [ -n "$ver" ] || { echo "Flutter version not found in pubspec.yaml"; exit 1; }
-          echo "version=$ver" >> "$GITHUB_OUTPUT"
-
-      - name: Setup Flutter
-        uses: subosito/flutter-action@v2
-        with:
-          channel: stable
-          flutter-version: ${{ steps.flutter_ver.outputs.version }}
-          cache: ${{ inputs.tag == '' }}
-
-      - name: Set and Extract version
-        shell: pwsh
-        env:
-          BUILD_NUMBER_OVERRIDE: ${{ inputs.build_number }}
-          RELEASE_TAG_OVERRIDE: ${{ inputs.tag }}
-          WORKFLOW_START_MAC: ${{ needs.validate.outputs.mac_ts }}
-        run: lib/scripts/build.ps1 macos
-
-      - name: Apply Patch
-        shell: pwsh
-        run: lib/scripts/patch.ps1 macOS
-
-      - name: Build macOS
-        shell: bash
-        run: flutter build macos --release --dart-define-from-file=pili_release.json --no-pub
-
-      - name: Prepare DMG
-        shell: bash
-        run: |
-          set -euo pipefail
           npm install --global create-dmg
           create-dmg build/macos/Build/Products/Release/PiliBro.app || true
-          raw_dmg=$(ls PiliBro*.dmg | head -n 1)
-          mv "$raw_dmg" raw_macos.dmg
-          hdiutil convert raw_macos.dmg -format ULMO -o "PiliBro_macos_${{ env.artifact_version }}.dmg"
-          rm -f raw_macos.dmg
+          hdiutil convert PiliBro*.dmg -format ULMO -o "PiliBro_macos_${{ env.artifact_version }}.dmg"
 
-      - name: Upload macOS
-        uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@v7
         with:
           name: release-macos
           path: PiliBro_macos_*.dmg
-          if-no-files-found: error
           retention-days: 7
-
-      - name: Mark macOS build succeeded
-        id: build_success
-        if: ${{ success() }}
-        shell: bash
-        run: echo "succeeded=true" >> "$GITHUB_OUTPUT"
 
   mac_fallback:
     name: macOS (fallback)
     needs: [validate, mac_arm]
-    if: ${{ !cancelled() && inputs.build_mac && needs.validate.result == 'success' && needs.mac_arm.outputs.runner_started != 'true' }}
+    if: ${{ !cancelled() && inputs.build_mac && needs.validate.result == 'success' && !needs.mac_arm.outputs.runner_started }}
     runs-on: macos-15
-    outputs:
-      build_succeeded: ${{ steps.build_success.outputs.succeeded }}
+    env: *mac_env
     steps: *mac_steps
-
-  mac:
-    name: macOS
-    needs: [validate, mac_arm, mac_fallback]
-    if: ${{ !cancelled() && inputs.build_mac && needs.validate.result == 'success' }}
-    runs-on: ubuntu-latest
-    steps:
-      - name: Confirm a macOS build succeeded
-        shell: bash
-        env:
-          ARM_BUILD_SUCCEEDED: ${{ needs.mac_arm.outputs.build_succeeded }}
-          FALLBACK_BUILD_SUCCEEDED: ${{ needs.mac_fallback.outputs.build_succeeded }}
-        run: |
-          if [[ "$ARM_BUILD_SUCCEEDED" == "true" || "$FALLBACK_BUILD_SUCCEEDED" == "true" ]]; then
-            echo "macOS build succeeded."
-          else
-            echo "::error::The ARM runner started but the build failed, or the fallback failed."
-            exit 1
-          fi
 
   linux_x64:
     name: Linux x64
     needs: validate
-    if: ${{ inputs.build_linux_x64 }}
+    if: inputs.build_linux_x64
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-
-      - name: Sync BroTech companion files
-        if: ${{ inputs.tag != '' }}
-        shell: bash
-        run: tool/sync_brotech.sh
-
-      - name: Install dependencies
-        shell: bash
+      - *checkout
+      - shell: bash
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libgtk-3-dev libayatana-appindicator3-dev webkit2gtk-4.1 libasound2-dev libmpv-dev
-
-      - name: Read Flutter version
-        id: flutter_ver
-        shell: bash
-        run: |
-          ver=$(sed -nE "s/^[[:space:]]*flutter:[[:space:]]*['\"]?([^'\"#[:space:]]+).*/\1/p" pubspec.yaml | head -n 1)
-          [ -n "$ver" ] || { echo "Flutter version not found in pubspec.yaml"; exit 1; }
-          echo "version=$ver" >> "$GITHUB_OUTPUT"
-
-      - name: Setup Flutter
-        uses: subosito/flutter-action@v2
-        with:
-          channel: stable
-          flutter-version: ${{ steps.flutter_ver.outputs.version }}
-          cache: ${{ inputs.tag == '' }}
-
-      - name: Set and Extract version
-        shell: pwsh
-        env:
-          BUILD_NUMBER_OVERRIDE: ${{ inputs.build_number }}
-          RELEASE_TAG_OVERRIDE: ${{ inputs.tag }}
-        run: lib/scripts/build.ps1 linux
-
-      - name: Apply Patch
-        shell: pwsh
-        run: lib/scripts/patch.ps1 Linux
-
-      - name: Build Linux
-        shell: bash
-        run: flutter build linux --release --dart-define-from-file=pili_release.json --no-pub
+      - *setup
+      - run: lib/scripts/build.ps1 linux
+      - run: lib/scripts/patch.ps1 Linux
+      - run: flutter build linux --release --dart-define-from-file=pili_release.json --no-pub
 
       - name: Package tar.xz
         shell: bash
@@ -741,13 +281,9 @@ jobs:
           cp ../assets/linux/org.BroTech.gege.pilibro.desktop usr/share/applications
           cp ../assets/linux/pilibro.png usr/share/icons/hicolor/512x512/apps/pilibro.png
           sed -i "2s/version_need_change/${{ env.version }}/g" DEBIAN/control
-          SIZE_KB=$(du -s -b --apparent-size . | awk '{print int($1)}')
-          SIZE_KB=$(($SIZE_KB - $(du -s -b --apparent-size DEBIAN | awk '{print int($1)}')))
-          SIZE_KB=$(echo $SIZE_KB | awk '{print int($1/1024 + 0.999)}')
+          SIZE_KB=$(du -sk --apparent-size --exclude=DEBIAN . | cut -f1)
           sed -i "9s/size_need_change/${SIZE_KB}/g" DEBIAN/control
-          md5sum opt/PiliBro/pilibro >> DEBIAN/md5sums
-          md5sum opt/PiliBro/lib/* >> DEBIAN/md5sums
-          md5sum opt/PiliBro/data/icudtl.dat >> DEBIAN/md5sums
+          md5sum opt/PiliBro/pilibro opt/PiliBro/lib/* opt/PiliBro/data/icudtl.dat >> DEBIAN/md5sums
           chmod 0644 DEBIAN/control DEBIAN/md5sums
           chmod 0755 DEBIAN/postinst DEBIAN/postrm DEBIAN/prerm
           popd
@@ -756,43 +292,25 @@ jobs:
       - name: Package rpm
         shell: bash
         run: |
-          RPM_BUILD_ROOT="$PWD/rpm_build"
-          mkdir -p "$RPM_BUILD_ROOT/BUILD" "$RPM_BUILD_ROOT/RPMS" "$RPM_BUILD_ROOT/SOURCES" "$RPM_BUILD_ROOT/SPECS" "$RPM_BUILD_ROOT/SRPMS"
-          DATE="$(date '+%a %b %d %Y')"
-          SRC_DIR="$PWD/pilibro-${{ env.version }}"
-          mkdir -p "$SRC_DIR/bundle" "$SRC_DIR/assets"
-          cp -r build/linux/x64/release/bundle/* "$SRC_DIR/bundle/"
-          cp assets/linux/org.BroTech.gege.pilibro.desktop "$SRC_DIR/assets/org.BroTech.gege.pilibro.desktop"
-          cp assets/linux/pilibro.png "$SRC_DIR/assets/pilibro.png"
-          tar -cf "$RPM_BUILD_ROOT/SOURCES/pilibro-${{ env.version }}.tar" -C "$PWD" "pilibro-${{ env.version }}"
-          cat > "$RPM_BUILD_ROOT/SPECS/pilibro.spec" <<SPEC_EOF
+          cat > pilibro.spec <<EOF
           %global debug_package %{nil}
           Name:           pilibro
           Version:        ${{ env.version }}
           Release:        1%{?dist}
           Summary:        PiliBro Linux Version
           License:        GPL-3.0
-          Source0:        pilibro-${{ env.version }}.tar
           Requires:       desktop-file-utils, hicolor-icon-theme
 
           %description
           使用 Flutter 开发的B站第三方客户端
 
-          %prep
-          %setup -q -n pilibro-${{ env.version }}
-
-          %build
-
           %install
-          mkdir -p %{buildroot}/opt/PiliBro
-          cp -r bundle/* %{buildroot}/opt/PiliBro/
+          mkdir -p %{buildroot}/opt/PiliBro %{buildroot}/usr/bin
+          cp -r $PWD/build/linux/x64/release/bundle/* %{buildroot}/opt/PiliBro/
           chmod 755 %{buildroot}/opt/PiliBro/pilibro
-          mkdir -p %{buildroot}/usr/bin
           ln -sf /opt/PiliBro/pilibro %{buildroot}/usr/bin/pilibro
-          mkdir -p %{buildroot}/usr/share/applications
-          install -m 644 assets/org.BroTech.gege.pilibro.desktop %{buildroot}/usr/share/applications/org.BroTech.gege.pilibro.desktop
-          mkdir -p %{buildroot}/usr/share/icons/hicolor/512x512/apps
-          install -m 644 assets/pilibro.png %{buildroot}/usr/share/icons/hicolor/512x512/apps/pilibro.png
+          install -Dm644 $PWD/assets/linux/org.BroTech.gege.pilibro.desktop %{buildroot}/usr/share/applications/org.BroTech.gege.pilibro.desktop
+          install -Dm644 $PWD/assets/linux/pilibro.png %{buildroot}/usr/share/icons/hicolor/512x512/apps/pilibro.png
 
           %post
           update-desktop-database -q || true
@@ -809,12 +327,11 @@ jobs:
           /usr/share/icons/hicolor/512x512/apps/pilibro.png
 
           %changelog
-          * DATE - ${{ env.version }}-1
+          * $(LC_ALL=C date '+%a %b %d %Y') - ${{ env.version }}-1
           - Initial RPM release
-          SPEC_EOF
-          sed -i "s/DATE/${DATE}/g" "$RPM_BUILD_ROOT/SPECS/pilibro.spec"
-          rpmbuild --define "_topdir $RPM_BUILD_ROOT" --define "_binary_payload w9.xzdio" -bb "$RPM_BUILD_ROOT/SPECS/pilibro.spec"
-          find "$RPM_BUILD_ROOT/RPMS" -name "*.rpm" -exec mv {} "PiliBro_linux_${{ env.artifact_version }}_amd64.rpm" \;
+          EOF
+          rpmbuild --define "_topdir $PWD/rpm_build" --define "_binary_payload w9.xzdio" -bb pilibro.spec
+          mv rpm_build/RPMS/*/*.rpm "PiliBro_linux_${{ env.artifact_version }}_amd64.rpm"
 
       - name: Package AppImage
         shell: bash
@@ -840,8 +357,7 @@ jobs:
           chmod +x "$APPDIR/AppRun"
           ARCH=x86_64 ./appimagetool-x86_64.AppImage --comp zstd --mksquashfs-opt -Xcompression-level --mksquashfs-opt 22 "$APPDIR" "PiliBro_linux_${{ env.artifact_version }}_amd64.AppImage"
 
-      - name: Upload Linux
-        uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@v7
         with:
           name: release-linux
           path: |
@@ -849,670 +365,252 @@ jobs:
             PiliBro_linux_*.deb
             PiliBro_linux_*.rpm
             PiliBro_linux_*.AppImage
-          if-no-files-found: error
           retention-days: 7
 
   win_x64:
     name: Windows x64
     needs: validate
-    if: ${{ inputs.build_win_x64 || inputs.build_win_x64_portable }}
+    if: inputs.build_win_x64 || inputs.build_win_x64_portable
     runs-on: ${{ inputs.use_local_7940hx && 'self-hosted' || 'windows-latest' }}
     steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
+      - *checkout
+      - *setup
 
-      - name: Sync BroTech companion files
-        if: ${{ inputs.tag != '' }}
-        shell: bash
-        run: tool/sync_brotech.sh
-
-      - name: Read Flutter version
-        id: flutter_ver
-        shell: pwsh
+      - name: Inno Setup 7
+        if: inputs.build_win_x64
         run: |
-          $m = Select-String -Path 'pubspec.yaml' -Pattern '^\s*flutter:\s*["'']?([^"''\s#]+)["'']?' | Select-Object -First 1
-          if (-not $m) { throw 'Flutter version not found in pubspec.yaml' }
-          "version=$($m.Matches[0].Groups[1].Value)" >> $env:GITHUB_OUTPUT
+          $iscc = "$env:ProgramFiles\Inno Setup 7\ISCC.exe", 'D:\Program Files\Inno Setup 7\ISCC.exe' | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $iscc) {
+            Invoke-WebRequest https://github.com/jrsoftware/issrc/releases/download/is-7_1_1/innosetup-7.1.1-x64.exe -OutFile "$env:RUNNER_TEMP\is7.exe"
+            Start-Process "$env:RUNNER_TEMP\is7.exe" '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /ALLUSERS' -Wait
+            Copy-Item windows/packaging/exe/ChineseSimplified.isl "$env:ProgramFiles\Inno Setup 7\Languages"
+            $iscc = "$env:ProgramFiles\Inno Setup 7\ISCC.exe"
+          }
+          "ISCC_EXE=$iscc" >> $env:GITHUB_ENV
 
-      - name: Setup Flutter
-        uses: subosito/flutter-action@v2
-        with:
-          channel: stable
-          flutter-version: ${{ steps.flutter_ver.outputs.version }}
-          cache: ${{ inputs.tag == '' && !inputs.use_local_7940hx }}
-
-      - name: Ensure Inno Setup 7 and WinRAR
-        shell: pwsh
-        env:
-          NEED_SETUP: ${{ inputs.build_win_x64 }}
-          NEED_PORTABLE: ${{ inputs.build_win_x64_portable }}
+      - name: WinRAR
+        if: inputs.build_win_x64_portable
         run: |
-          $ErrorActionPreference = 'Stop'
-
-          if ($env:NEED_SETUP -eq 'true') {
-            $iscc = @(
-              "$env:ProgramFiles\Inno Setup 7\ISCC.exe",
-              "D:\Program Files\Inno Setup 7\ISCC.exe"
-            ) | Where-Object { Test-Path $_ } | Select-Object -First 1
-
-            if (-not $iscc) {
-              $is7 = Join-Path $env:RUNNER_TEMP 'innosetup-7.1.1-x64.exe'
-              Invoke-WebRequest -Uri 'https://github.com/jrsoftware/issrc/releases/download/is-7_1_1/innosetup-7.1.1-x64.exe' -OutFile $is7
-              Start-Process -FilePath $is7 -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /ALLUSERS' -Wait
-              $iscc = "$env:ProgramFiles\Inno Setup 7\ISCC.exe"
-              Copy-Item "windows/packaging/exe/ChineseSimplified.isl" "C:\Program Files\Inno Setup 7\Languages\ChineseSimplified.isl" -Force
-            }
-
-            if (-not (Test-Path $iscc)) {
-              throw "Inno Setup 7 ISCC.exe not found."
-            }
-            "ISCC_EXE=$iscc" >> $env:GITHUB_ENV
-
+          $rar = "$env:ProgramFiles\WinRAR\rar.exe", 'D:\Program Files\WinRAR\rar.exe', "${env:ProgramFiles(x86)}\WinRAR\rar.exe" | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $rar) {
+            choco install winrar --version=7.20.0 -y --no-progress --params="'/English'"
+            $rar = "$env:ProgramFiles\WinRAR\rar.exe"
           }
+          "RAR_EXE=$rar" >> $env:GITHUB_ENV
 
-          if ($env:NEED_PORTABLE -eq 'true') {
-            $rar = @(
-              "$env:ProgramFiles\WinRAR\rar.exe",
-              "D:\Program Files\WinRAR\rar.exe",
-              "${env:ProgramFiles(x86)}\WinRAR\rar.exe"
-            ) | Where-Object { Test-Path $_ } | Select-Object -First 1
-
-            if (-not $rar) {
-              choco install winrar --version=7.20.0 -y --no-progress --params="'/English'"
-              $rar = @(
-                "$env:ProgramFiles\WinRAR\rar.exe",
-                "${env:ProgramFiles(x86)}\WinRAR\rar.exe"
-              ) | Where-Object { Test-Path $_ } | Select-Object -First 1
-            }
-
-            if (-not $rar) {
-              throw "WinRAR rar.exe not found after installation."
-            }
-
-            & $rar | Select-Object -First 1
-            "RAR_EXE=$rar" >> $env:GITHUB_ENV
-          }
-
-      - name: Set and Extract version
-        shell: pwsh
-        env:
-          BUILD_NUMBER_OVERRIDE: ${{ inputs.build_number }}
-          RELEASE_TAG_OVERRIDE: ${{ inputs.tag }}
-        run: lib/scripts/build.ps1 windows_x64
-
-      - name: Apply Patch
-        shell: pwsh
-        run: lib/scripts/patch.ps1 windows
-
-      - name: media_kit native D3D11 renderer
-        shell: pwsh
-        run: lib/scripts/media_kit_windows_d3d11.ps1
+      - run: lib/scripts/build.ps1 windows_x64
+      - run: lib/scripts/patch.ps1 windows
+      - run: lib/scripts/media_kit_windows_d3d11.ps1
 
       - name: Build Windows x64
-        shell: pwsh
         run: |
-          $ErrorActionPreference = 'Stop'
-          New-Item -ItemType Directory -Force -Path "assets/BroTech/general/COPYING/License" | Out-Null
+          New-Item -ItemType Directory -Force assets/BroTech/general/COPYING/License
           flutter build windows --release --dart-define-from-file=pili_release.json --no-pub
 
-      - name: Build 64-bit CPUID check helper DLL
-        shell: pwsh
+      - name: 编译 CPUID 检查 DLL
         run: |
-          $ErrorActionPreference = 'Stop'
-          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
-          $vsPath = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
-          if (-not $vsPath) { throw 'Visual Studio C++ tools not found.' }
-          $vcvars = Join-Path $vsPath 'VC\Auxiliary\Build\vcvars64.bat'
-          $src = (Resolve-Path 'windows/packaging/exe/cpu_check_v3.c').Path
-          $dllOut = Join-Path $env:RUNNER_TEMP 'cpu_check_v3.dll'
-          cmd /c "`"$vcvars`" && cl /nologo /O2 /GS- /LD /Tc`"$src`" /link /NOENTRY /NODEFAULTLIB /OUT:`"$dllOut`""
-          if ($LASTEXITCODE -ne 0 -or -not (Test-Path $dllOut)) { throw 'Failed to compile cpu_check_v3.dll' }
-          "CPU_CHECK_DLL=$dllOut" >> $env:GITHUB_ENV
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath
+          $dll = "$env:RUNNER_TEMP\cpu_check_v3.dll"
+          cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" && cl /nologo /O2 /GS- /LD /Tc`"$env:GITHUB_WORKSPACE\windows\packaging\exe\cpu_check_v3.c`" /link /NOENTRY /NODEFAULTLIB /OUT:`"$dll`""
+          "CPU_CHECK_DLL=$dll" >> $env:GITHUB_ENV
 
-      - name: Sign Windows x64 binary and CPUID helper
-        shell: pwsh
-        env:
-          SIGN_KEYSTORE_BASE64: ${{ secrets.SIGN_KEYSTORE_BASE64 }}
-          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-        run: lib/scripts/sign_windows.ps1 -Files "build/windows/x64/runner/Release/pilibro.exe", "$env:CPU_CHECK_DLL"
+      - env: *signing
+        run: lib/scripts/sign_windows.ps1 -Files build/windows/x64/runner/Release/pilibro.exe, $env:CPU_CHECK_DLL
 
-      - name: Package Windows x64 setup
-        if: ${{ inputs.build_win_x64 }}
-        shell: pwsh
+      - name: 打安装包
+        if: inputs.build_win_x64
+        run: lib/scripts/inno.ps1 x64 PiliBro_windows_${{ env.artifact_version }}_x64_AMD64 PiliBro-Win-Setup "/DCPU_CHECK_DLL=$env:CPU_CHECK_DLL" /DALLOW_PRIVILEGE_DIALOG /DINNO7_X64 ${{ needs.validate.outputs.is_release != 'true' && '/DFAST_PACK' || '' }}
+
+      - if: inputs.build_win_x64
+        env: *signing
+        run: lib/scripts/sign_windows.ps1 -Files PiliBro-Win-Setup/PiliBro_windows_${{ env.artifact_version }}_x64_AMD64.exe
+
+      - name: 打便携包
+        if: inputs.build_win_x64_portable
         run: |
-          $ErrorActionPreference = 'Stop'
-          $srcDir = (Resolve-Path "build/windows/x64/runner/Release").Path
-          $exe = 'pilibro.exe'
-          $iconPath = (Resolve-Path "windows/runner/resources/app_icon.ico").Path
-          $bgLight = (Resolve-Path "windows/packaging/exe/wizard_bg_light.png").Path
-          $bgDark = (Resolve-Path "windows/packaging/exe/wizard_bg_dark.png").Path
-          $outDir = New-Item -ItemType Directory -Force -Path "PiliBro-Win-Setup"
-          $outBase = "PiliBro_windows_${{ env.artifact_version }}_x64_AMD64"
-          $iss = Get-Content "windows/packaging/exe/inno_setup.iss" -Raw -Encoding UTF8
-          $replacements = @{
-            '{{APP_ID}}'               = 'b114514b-3721-9865-ak47-191981010492'
-            '{{APP_VERSION}}'          = $env:version
-            '{{DISPLAY_NAME}}'         = 'PiliBro B站 哥哥科技'
-            '{{PUBLISHER_NAME}}'       = '哥哥科技'
-            '{{PUBLISHER_URL}}'        = 'https://github.com/ucxn/Bili.Libre.Speed'
-            '{{INSTALL_DIR_NAME}}'     = '{autopf}\PiliBro'
-            '{{OUTPUT_BASE_FILENAME}}' = $outBase
-            '{{SETUP_ICON_FILE}}'      = $iconPath
-            '{{WIZARD_BG_LIGHT}}'      = $bgLight
-            '{{WIZARD_BG_DARK}}'       = $bgDark
-            '{{EXECUTABLE_NAME}}'      = $exe
-            '{{PRIVILEGES_REQUIRED}}'  = 'admin'
-            '{{SOURCE_DIR}}'           = $srcDir
-          }
-          foreach ($k in $replacements.Keys) { $iss = $iss.Replace($k, $replacements[$k]) }
-          $iss = $iss -replace 'OutputDir=\.', ('OutputDir=' + $outDir.FullName)
-          $x64Iss = Join-Path $env:RUNNER_TEMP 'pilibro_x64.iss'
-          [System.IO.File]::WriteAllText($x64Iss, $iss, [System.Text.UTF8Encoding]::new($true))
-          $isccArgs = @("/DCPU_CHECK_DLL=$env:CPU_CHECK_DLL", "/DALLOW_PRIVILEGE_DIALOG", "/DINNO7_X64")
-          if ('${{ needs.validate.outputs.is_release }}' -ne 'true') {
-            $isccArgs += "/DFAST_PACK"
-          }
-          & $env:ISCC_EXE @isccArgs $x64Iss
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory -Force Release/PiliBro-Win
+          Move-Item build/windows/x64/runner/Release/* Release/PiliBro-Win
+          lib/scripts/portable_generic_libmpv.ps1 Release/PiliBro-Win
+          Copy-Item 'windows/packaging/win32/Win7 跑不了？报错：参考方案！.txt' Release/PiliBro-Win
+          & $env:RAR_EXE a -ep1 -ma5 -m5 -s -md512m -r PiliBro_windows_${{ env.artifact_version }}_x64_portable.rar Release/PiliBro-Win/*
 
-      - name: Sign Windows x64 setup
-        if: ${{ inputs.build_win_x64 }}
-        shell: pwsh
-        env:
-          SIGN_KEYSTORE_BASE64: ${{ secrets.SIGN_KEYSTORE_BASE64 }}
-          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-        run: lib/scripts/sign_windows.ps1 -Files "PiliBro-Win-Setup/PiliBro_windows_${{ env.artifact_version }}_x64_AMD64.exe"
-
-      - name: Prepare Portable Directory
-        if: ${{ inputs.build_win_x64_portable }}
-        shell: pwsh
+      - name: 本机试编产物放到 _output
+        if: inputs.use_local_7940hx && needs.validate.outputs.is_release != 'true'
         run: |
-          New-Item -ItemType Directory -Force -Path "Release/PiliBro-Win" | Out-Null
-          Move-Item "build/windows/x64/runner/Release/*" "Release/PiliBro-Win/"
+          $out = New-Item -ItemType Directory -Force "$env:RUNNER_WORKSPACE\..\..\_output"
+          Copy-Item PiliBro-Win-Setup\*.exe, *.rar $out -ErrorAction Ignore
 
-      - name: Portable uses generic x86_64 libmpv
-        if: ${{ inputs.build_win_x64_portable }}
-        shell: pwsh
-        run: lib/scripts/portable_generic_libmpv.ps1 Release/PiliBro-Win
-
-      - name: Compress portable RAR
-        if: ${{ inputs.build_win_x64_portable }}
-        shell: pwsh
-        run: |
-          Copy-Item "windows/packaging/win32/Win7 跑不了？报错：参考方案！.txt" "Release/PiliBro-Win/"
-          & $env:RAR_EXE a -ep1 -ma5 -m5 -s -md512m -r "PiliBro_windows_${{ env.artifact_version }}_x64_portable.rar" "Release/PiliBro-Win/*"
-          if ($LASTEXITCODE -ne 0) {
-            exit $LASTEXITCODE
-          }
-
-      - name: Save local Windows artifacts (skip upload)
-        if: ${{ inputs.use_local_7940hx && needs.validate.outputs.is_release != 'true' }}
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $runnerRoot = Split-Path (Split-Path $env:RUNNER_WORKSPACE -Parent) -Parent
-          $outDir = Join-Path $runnerRoot '_output'
-          New-Item -ItemType Directory -Force -Path $outDir | Out-Null
-          $files = @(
-            Get-ChildItem -Path "PiliBro-Win-Setup/PiliBro_windows_*_x64_AMD64.exe" -ErrorAction SilentlyContinue
-            Get-ChildItem -Path "PiliBro_windows_*_x64_portable.rar" -ErrorAction SilentlyContinue
-          )
-          foreach ($f in $files) {
-            $dest = Join-Path $outDir $f.Name
-            Copy-Item -Path $f.FullName -Destination $dest -Force
-            Write-Host "Saved local artifact: $dest"
-          }
-
-      - name: Upload Windows setup
-        if: ${{ inputs.build_win_x64 && needs.validate.outputs.is_release == 'true' }}
+      - if: inputs.build_win_x64 && (needs.validate.outputs.is_release == 'true' || !inputs.use_local_7940hx)
         uses: actions/upload-artifact@v7
         with:
           name: release-windows-setup
           path: PiliBro-Win-Setup/PiliBro_windows_*_x64_AMD64.exe
-          if-no-files-found: error
+          archive: ${{ needs.validate.outputs.is_release == 'true' }}
           retention-days: 7
 
-      - name: Upload Windows setup (EXE)
-        if: ${{ inputs.build_win_x64 && needs.validate.outputs.is_release != 'true' && !inputs.use_local_7940hx }}
-        uses: actions/upload-artifact@v7
-        with:
-          name: PiliBro_windows_${{ env.artifact_version }}_x64_AMD64.exe
-          path: PiliBro-Win-Setup/PiliBro_windows_*_x64_AMD64.exe
-          archive: false
-          if-no-files-found: error
-          retention-days: 7
-
-      - name: Upload Windows portable
-        if: ${{ inputs.build_win_x64_portable && needs.validate.outputs.is_release == 'true' }}
+      - if: inputs.build_win_x64_portable && (needs.validate.outputs.is_release == 'true' || !inputs.use_local_7940hx)
         uses: actions/upload-artifact@v7
         with:
           name: release-windows-portable
           path: PiliBro_windows_*_x64_portable.rar
-          if-no-files-found: error
-          retention-days: 7
-
-      - name: Upload Windows portable (RAR)
-        if: ${{ inputs.build_win_x64_portable && needs.validate.outputs.is_release != 'true' && !inputs.use_local_7940hx }}
-        uses: actions/upload-artifact@v7
-        with:
-          name: PiliBro_windows_${{ env.artifact_version }}_x64_portable.rar
-          path: PiliBro_windows_*_x64_portable.rar
-          archive: false
-          if-no-files-found: error
+          archive: ${{ needs.validate.outputs.is_release == 'true' }}
           retention-days: 7
 
   win_arm64:
     name: Windows ARM64
     needs: validate
-    if: ${{ inputs.build_win_arm64 }}
+    if: inputs.build_win_arm64
     runs-on: windows-11-arm
     steps:
-      - name: Checkout
-        uses: actions/checkout@v7
+      - *checkout
+
+      - if: inputs.tag != ''
+        uses: actions/download-artifact@v8
         with:
-          fetch-depth: 0
+          name: brotech-companion
+          path: assets/BroTech
 
-      - name: Sync BroTech companion files
-        if: ${{ inputs.tag != '' }}
-        shell: bash
-        run: tool/sync_brotech.sh
-
+      # subosito/flutter-action 在 windows-11-arm 上不认 release manifest，直接浅克隆
       - name: Setup Flutter (native Windows ARM64)
-        shell: pwsh
         run: |
-          $ErrorActionPreference = 'Stop'
-          # subosito/flutter-action 在 windows-11-arm 上不认 release manifest，直接浅克隆对应版本让 Flutter 自行拉取 dartsdk-windows-arm64
-          $ver = (Select-String -Path pubspec.yaml -Pattern 'flutter:\s*[''"]?([0-9]+\.[0-9]+\.[0-9]+)' | Select-Object -First 1).Matches[0].Groups[1].Value
-          $flutterDir = Join-Path $env:RUNNER_TEMP 'flutter'
-          git clone --depth 1 --branch $ver https://github.com/flutter/flutter.git $flutterDir
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          Add-Content -Path $env:GITHUB_PATH -Value (Join-Path $flutterDir 'bin')
-          Add-Content -Path $env:GITHUB_ENV -Value "FLUTTER_ROOT=$flutterDir"
-          & (Join-Path $flutterDir 'bin\flutter.bat') --version
-          & (Join-Path $flutterDir 'bin\flutter.bat') pub get
+          $PSNativeCommandUseErrorActionPreference = $true
+          $ver = (Select-String -Path pubspec.yaml -Pattern 'flutter:\s*[''"]?([\d.]+)' | Select-Object -First 1).Matches[0].Groups[1].Value
+          $flutter = "$env:RUNNER_TEMP\flutter"
+          git clone --depth 1 --branch $ver https://github.com/flutter/flutter.git $flutter
+          "$flutter\bin" >> $env:GITHUB_PATH
+          "FLUTTER_ROOT=$flutter" >> $env:GITHUB_ENV
+          & "$flutter\bin\flutter.bat" pub get
 
-      - name: Set and Extract version
-        shell: pwsh
-        env:
-          BUILD_NUMBER_OVERRIDE: ${{ inputs.build_number }}
-          RELEASE_TAG_OVERRIDE: ${{ inputs.tag }}
-        run: lib/scripts/build.ps1 windows_arm64
+      - run: lib/scripts/build.ps1 windows_arm64
+      - run: lib/scripts/patch.ps1 windows
+      - run: lib/scripts/media_kit_windows_d3d11.ps1
 
-      - name: Apply Patch
-        shell: pwsh
-        run: lib/scripts/patch.ps1 windows
-
-      - name: media_kit native D3D11 renderer (auto-picks aarch64 libmpv)
-        shell: pwsh
-        run: lib/scripts/media_kit_windows_d3d11.ps1
-
-      - name: Add Chinese language file for Inno Setup
-        shell: pwsh
+      - name: Inno Setup 6
         run: |
-          if (-not (Test-Path "C:\Program Files (x86)\Inno Setup 6\ISCC.exe")) { choco install innosetup -y --no-progress }
-          Copy-Item "windows/packaging/exe/ChineseSimplified.isl" "C:\Program Files (x86)\Inno Setup 6\Languages\ChineseSimplified.isl"
+          $dir = "${env:ProgramFiles(x86)}\Inno Setup 6"
+          if (-not (Test-Path "$dir\ISCC.exe")) { choco install innosetup -y --no-progress }
+          Copy-Item windows/packaging/exe/ChineseSimplified.isl "$dir\Languages"
+          "ISCC_EXE=$dir\ISCC.exe" >> $env:GITHUB_ENV
 
       - name: Build Windows ARM64
-        shell: pwsh
         run: |
-          $ErrorActionPreference = 'Stop'
-          New-Item -ItemType Directory -Force -Path "assets/BroTech/general/COPYING/License" | Out-Null
+          New-Item -ItemType Directory -Force assets/BroTech/general/COPYING/License
           flutter build windows --release --dart-define-from-file=pili_release.json --no-pub
 
-      - name: Sign Windows ARM64 binary
-        shell: pwsh
-        env:
-          SIGN_KEYSTORE_BASE64: ${{ secrets.SIGN_KEYSTORE_BASE64 }}
-          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-        run: lib/scripts/sign_windows.ps1 -Files "build/windows/arm64/runner/Release/pilibro.exe"
+      - env: *signing
+        run: lib/scripts/sign_windows.ps1 -Files build/windows/arm64/runner/Release/pilibro.exe
 
-      - name: Package Windows ARM64 setup
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $srcDir = (Resolve-Path "build/windows/arm64/runner/Release").Path
-          $exe = 'pilibro.exe'
-          $iconPath = (Resolve-Path "windows/runner/resources/app_icon.ico").Path
-          $outDir = New-Item -ItemType Directory -Force -Path "PiliBro-Win-ARM64-Setup"
-          $outBase = "PiliBro_WoA_${{ env.artifact_version }}_aarch64"
-          $iss = Get-Content "windows/packaging/exe/inno_setup.iss" -Raw -Encoding UTF8
-          $replacements = @{
-            '{{APP_ID}}'               = 'b114514b-3721-9865-ak47-191981010492'
-            '{{APP_VERSION}}'          = $env:version
-            '{{DISPLAY_NAME}}'         = 'PiliBro B站 哥哥科技'
-            '{{PUBLISHER_NAME}}'       = '哥哥科技'
-            '{{PUBLISHER_URL}}'        = 'https://github.com/ucxn/Bili.Libre.Speed'
-            '{{INSTALL_DIR_NAME}}'     = '{autopf}\PiliBro'
-            '{{OUTPUT_BASE_FILENAME}}' = $outBase
-            '{{SETUP_ICON_FILE}}'      = $iconPath
-            '{{EXECUTABLE_NAME}}'      = $exe
-            '{{PRIVILEGES_REQUIRED}}'  = 'admin'
-            '{{SOURCE_DIR}}'           = $srcDir
-          }
-          foreach ($k in $replacements.Keys) { $iss = $iss.Replace($k, $replacements[$k]) }
-          $iss = $iss -replace 'ArchitecturesAllowed=x64compatible', 'ArchitecturesAllowed=arm64'
-          $iss = $iss -replace 'ArchitecturesInstallIn64BitMode=x64compatible', 'ArchitecturesInstallIn64BitMode=arm64'
-          $iss = $iss -replace 'OutputDir=\.', ('OutputDir=' + $outDir.FullName)
-          $armIss = Join-Path $env:RUNNER_TEMP 'pilibro_arm64.iss'
-          [System.IO.File]::WriteAllText($armIss, $iss, [System.Text.UTF8Encoding]::new($true))
-          $isccArgs = @()
-          if ('${{ needs.validate.outputs.is_release }}' -ne 'true') {
-            $isccArgs += "/DFAST_PACK"
-          }
-          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" @isccArgs $armIss
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: 打安装包
+        run: lib/scripts/inno.ps1 arm64 PiliBro_WoA_${{ env.artifact_version }}_aarch64 PiliBro-Win-ARM64-Setup ${{ needs.validate.outputs.is_release != 'true' && '/DFAST_PACK' || '' }}
 
-      - name: Sign Windows ARM64 setup
-        shell: pwsh
-        env:
-          SIGN_KEYSTORE_BASE64: ${{ secrets.SIGN_KEYSTORE_BASE64 }}
-          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-        run: lib/scripts/sign_windows.ps1 -Files "PiliBro-Win-ARM64-Setup/PiliBro_WoA_${{ env.artifact_version }}_aarch64.exe"
+      - env: *signing
+        run: lib/scripts/sign_windows.ps1 -Files PiliBro-Win-ARM64-Setup/PiliBro_WoA_${{ env.artifact_version }}_aarch64.exe
 
-      - name: Upload Windows ARM64 setup
-        uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@v7
         with:
           name: release-windows-arm64
           path: PiliBro-Win-ARM64-Setup/PiliBro_WoA_*_aarch64.exe
-          if-no-files-found: error
           retention-days: 7
 
   release:
     name: 发布 Release
-    needs: [validate, android, ios, mac, linux_x64, win_x64, win_arm64]
+    needs: [validate, android, ios_arm, ios_intel_fallback, mac_arm, mac_fallback, linux_x64, win_x64, win_arm64]
     if: >-
       ${{
-        always() &&
+        !cancelled() &&
         needs.validate.outputs.is_release == 'true' &&
-        needs.validate.result == 'success' &&
         needs.android.result == 'success' &&
         needs.win_x64.result == 'success' &&
-        (needs.ios.result == 'success' || needs.ios.result == 'skipped') &&
-        (needs.mac.result == 'success' || needs.mac.result == 'skipped') &&
-        (needs.linux_x64.result == 'success' || needs.linux_x64.result == 'skipped') &&
-        (needs.win_arm64.result == 'success' || needs.win_arm64.result == 'skipped')
+        (!inputs.build_ios || needs.ios_arm.result == 'success' || needs.ios_intel_fallback.result == 'success') &&
+        (!inputs.build_mac || needs.mac_arm.result == 'success' || needs.mac_fallback.result == 'success') &&
+        (!inputs.build_linux_x64 || needs.linux_x64.result == 'success') &&
+        (!inputs.build_win_arm64 || needs.win_arm64.result == 'success')
       }}
     runs-on: windows-latest
-    outputs:
-      pending_publish: ${{ steps.publish.outputs.pending }}
     permissions:
       contents: write
+    env: &gh
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    outputs:
+      pending_publish: ${{ steps.publish.outputs.pending }}
     steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
+      - *checkout
 
-      - name: Download release assets
-        uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@v8
         with:
+          pattern: release-*
           path: release-assets
           merge-multiple: true
 
       - name: 生成 Release 正文
-        shell: pwsh
         env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ inputs.tag }}
           RELEASE_NOTES: ${{ inputs.release_notes }}
           EXTRA_TAGS: ${{ inputs.extra_tags }}
           META: ${{ inputs.meta }}
-          PYTHONUTF8: "1"
-        run: |
-          $ErrorActionPreference = 'Stop'
-          @'
-          from pathlib import Path
-          from urllib.parse import quote
-          import os
-          import re
-          import subprocess
-
-          root = Path("release-assets")
-          tag = os.environ["TAG"]
-          repo = "ucxn/Bili.Libre.Speed"
-
-          def one(pattern):
-              matches = [p for p in root.rglob(pattern) if p.is_file()]
-              if len(matches) != 1:
-                  raise SystemExit(f"{pattern}: expected exactly one asset, found {len(matches)}")
-              return matches[0]
-
-          def maybe_one(pattern):
-              matches = [p for p in root.rglob(pattern) if p.is_file()]
-              if len(matches) > 1:
-                  raise SystemExit(f"{pattern}: expected at most one asset, found {len(matches)}")
-              return matches[0] if matches else None
-
-          files = {
-              "android_arm64": one("PiliBro_android_*_arm64-v8a.apk"),
-              "android_arm64_full": one("PiliBro_android_*_arm64-full.apk"),
-              "android_armv7": one("PiliBro_android_*_armeabi-v7a.apk"),
-              "android_x86": one("PiliBro_android_*_x86_64.apk"),
-              "windows_setup": one("PiliBro_windows_*_x64_AMD64.exe"),
-              "windows_portable": one("PiliBro_windows_*_x64_portable.rar"),
-              "windows_x86": maybe_one("PiliBro_windows_*_x86_portable.7z"),
-              "windows_arm64": maybe_one("PiliBro_WoA_*_aarch64.exe"),
-              "ios": maybe_one("PiliBro_ios_*.ipa"),
-              "mac": maybe_one("PiliBro_macos_*.dmg"),
-              "linux_tarxz": maybe_one("PiliBro_linux_*_amd64.tar.xz"),
-              "linux_appimage": maybe_one("PiliBro_linux_*_amd64.AppImage"),
-              "linux_deb": maybe_one("PiliBro_linux_*_amd64.deb"),
-              "linux_rpm": maybe_one("PiliBro_linux_*_amd64.rpm"),
-          }
-
-          tag_url = quote(tag, safe="")
-          base = f"https://github.com/{repo}/releases/download/{tag_url}/"
-
-          def asset_url(key):
-              file = files.get(key)
-              return base + quote(file.name, safe="") if file else ""
-
-          parts = []
-          # 手动运行界面只能单行输入：两个分号（半角或全角）当作换行
-          notes = os.environ.get("RELEASE_NOTES", "").replace(";;", "\n").replace("；；", "\n").strip()
-          if notes:
-              parts.append(notes)
-
-          extra_tags = [t for t in re.split(r"[\s,，]+", os.environ.get("EXTRA_TAGS", "").strip()) if t]
-          if extra_tags:
-              extra_blocks = []
-              for etag in extra_tags:
-                  res = subprocess.run(
-                      ["gh", "release", "view", etag, "--repo", repo, "--json", "body", "-q", ".body"],
-                      capture_output=True,
-                      text=True,
-                      encoding="utf-8",
-                  )
-                  if res.returncode != 0:
-                      print(f"Warning: failed to fetch release {etag}: {res.stderr.strip()}")
-                      continue
-                  raw = res.stdout.split('<div align="center">', 1)[0]
-                  if "<!--PB_EXTRA_7K9X" in raw:
-                      raw = raw.split("<!--PB_EXTRA_7K9X", 1)[0]
-                  raw = raw.replace("-->", "->").strip()
-                  if raw:
-                      extra_blocks.append(f"【{etag}】\n{raw}")
-              if extra_blocks:
-                  parts.append("<!--PB_EXTRA_7K9X\n" + "\n\n".join(extra_blocks) + "\nPB_EXTRA_7K9X-->")
-
-          parts.append('''<div align="center">
-
-          <img alt="Xiaomi" height="32" src="https://img.shields.io/badge/小米-FF6900?style=for-the-badge&logo=xiaomi&logoColor=white" />
-          <img alt="OPPO" src="https://img.shields.io/badge/-2D683D?style=for-the-badge&logo=oppo&logoColor=white&logoSize=auto" />
-          <img alt="vivo" src="https://img.shields.io/badge/-415FFF?style=for-the-badge&logo=vivo&logoColor=white&logoSize=auto" />
-          <img alt="HUAWEI" src="https://img.shields.io/badge/HUAWEI-C7000B?style=for-the-badge&logo=huawei&logoColor=white" />
-          <img alt="HONOR" src="https://img.shields.io/badge/-000000?style=for-the-badge&logo=honor&logoColor=white&logoSize=auto" />
-          <img alt="Samsung" src="https://img.shields.io/badge/%20-1428A0?style=for-the-badge&logo=samsung&logoColor=white" />
-          <img alt="Google Pixel" src="https://img.shields.io/badge/Pixel-4285F4?style=for-the-badge&logo=google&logoColor=white" />
-          <img alt="nubia/ REDMAGIC" height="18" src="https://upload.wikimedia.org/wikipedia/commons/f/f6/Nubia_logo.svg" />
-
-          </div>''')
-
-          a64 = asset_url("android_arm64")
-          a64_full = asset_url("android_arm64_full")
-          a7 = asset_url("android_armv7")
-          ax86 = asset_url("android_x86")
-          parts.append(f'''[安卓版下载]({a64})【推荐】（适用于 Arm V8 的绝大多数安卓手机）
-
-          [![Android](https://img.shields.io/badge/Android-3DDC84?style=for-the-badge&logo=android&logoColor=white)](https://android-developers.googleblog.com/2016/07/improvements-for-smaller-app-downloads.html) [![立即下载](https://img.shields.io/badge/立即下载-省流版本-FFDE21?style=for-the-badge&logoColor=white)]({a64}) [![全量省空间](https://img.shields.io/badge/全量省空间-推荐版本-FF4D4F?style=for-the-badge&logoColor=white)]({a64_full})
-
-          Arm V7 老安卓手机、旧电视专用32位（少见，只有远古手机才用）
-
-          [![Android](https://img.shields.io/badge/安卓-3DDC84?style=for-the-badge&logo=android&logoColor=white)]({a7}) [![ARMv7](https://img.shields.io/badge/ARMv7-0A84FF?style=for-the-badge&logo=arm&logoColor=white)]({a7}) [![下载](https://img.shields.io/badge/下载-旧设备适用-666666?style=for-the-badge&logoColor=white)]({a7})
-
-          安卓 x86 模拟器专版（极小众、小白勿用）
-
-          [![Intel icon](https://img.shields.io/badge/%20-0071C5?style=for-the-badge&logo=intel&logoColor=white)]({ax86}) [![Android x86](https://img.shields.io/badge/Android-x86版本-3DDC84?style=for-the-badge&logo=android&logoColor=white)]({ax86})''')
-
-          win_setup = asset_url("windows_setup")
-          win_portable = asset_url("windows_portable")
-          laptop = f"https://raw.githubusercontent.com/{repo}/{tag_url}/.vscode/laptop.svg"
-          win_logo = "https://commons.wikimedia.org/wiki/Special:Redirect/file/Unofficial_Windows_logo_variant_-_2002%E2%80%932012_%28Multicolored%29.svg"
-          if files["windows_x86"]:
-              # 有 32 位包：老 Windows 徽标让给 32 位那一行，64 位只留两个图标
-              win_x86 = asset_url("windows_x86")
-              desktop = f"https://raw.githubusercontent.com/ucxn/Bili.Libre.Speed/dev/.vscode/desktop.svg"
-              parts.append(f'''Windows 【64位】电脑版 [下载]({win_setup})（推荐、优选，Intel/AMD x64）
-
-          [![AMD](https://img.shields.io/badge/%20-ED1C24?style=for-the-badge&logo=amd&logoColor=white&logoSize=auto)]({win_portable}) <a href="{win_setup}"><img alt="Gaming laptop" height="42" src="{laptop}" /></a>''')
-              parts.append(f'''Windows x86（32 位） [下载]({win_x86})（仅在老电脑且 32位系统 才用；Win7 请看压缩包里的说明）
-
-          <a href="{win_x86}"><img alt="Windows" height="28" src="{win_logo}" /></a> <a href="{win_x86}"><img alt="Old desktop" height="42" src="{desktop}" /></a>''')
-          else:
-              parts.append(f'''Windows x64位（Intel/AMD电脑） [下载]({win_setup})
-
-          <a href="{win_setup}"><img alt="Windows" height="28" src="{win_logo}" /></a> [![AMD](https://img.shields.io/badge/%20-ED1C24?style=for-the-badge&logo=amd&logoColor=white&logoSize=auto)]({win_portable}) <a href="{win_setup}"><img alt="Gaming laptop" height="42" src="{laptop}" /></a>
-
-          <sub>32位版 并不保证随每个版本发布，需要的话请往前移步翻几个版本找找。注意，Win7 64位本身可以用64位版本，只是需要打补丁，这和32位版本是两个不同的命题。</sub>''')
-
-          if files["windows_arm64"]:
-              win_arm64 = asset_url("windows_arm64")
-              parts.append(f'''Windows ARM64（WoA 原生） [下载]({win_arm64})
-
-          [![WoA aarch64](https://img.shields.io/badge/WoA-aarch64原生-0091BD?style=for-the-badge&logo=arm&logoColor=white)]({win_arm64}) [![Qualcomm Snapdragon](https://img.shields.io/badge/Snapdragon-3253DC?style=for-the-badge&logo=qualcomm&logoColor=white)]({win_arm64})''')
-
-          if files["mac"] or files["ios"] or files["linux_tarxz"]:
-              parts.append("---")
-
-          if files["mac"]:
-              mac = asset_url("mac")
-              parts.append(f'''macOS [版本下载]({mac})
-
-          [![macOS](https://img.shields.io/badge/macOS-桌面版本-555555?style=for-the-badge&logo=apple&logoColor=white)]({mac})''')
-
-          if files["ios"]:
-              ios = asset_url("ios")
-              parts.append(f'''iOS [版本下载]({ios})
-
-          [![Apple](https://img.shields.io/badge/Apple-000000?style=for-the-badge&logo=apple&logoColor=white)]({ios}) [![iPadOS](https://img.shields.io/badge/iPadOS-5E5CE6?style=for-the-badge&logo=apple&logoColor=white)]({ios})''')
-
-          if files["linux_tarxz"]:
-              tarxz = asset_url("linux_tarxz")
-              appimage = asset_url("linux_appimage")
-              deb = asset_url("linux_deb")
-              rpm = asset_url("linux_rpm")
-              parts.append(f'''Linux [下载]({tarxz})
-
-          [![Linux](https://img.shields.io/badge/Linux-333333?style=for-the-badge&logo=linux&logoColor=white)]({appimage}) [![AppImage](https://img.shields.io/badge/AppImage-通用版-00A98F?style=for-the-badge&logoColor=white)]({appimage})
-
-          [![Debian 系](https://img.shields.io/badge/Debian系-A80030?style=for-the-badge&logo=debian&logoColor=white)]({deb}) [![Ubuntu / Mint](https://img.shields.io/badge/Ubuntu%20%2F%20Mint-适用-E95420?style=for-the-badge&logo=ubuntu&logoColor=white)]({deb})
-
-          [![RPM 系](https://img.shields.io/badge/RPM系-5B3FD0?style=for-the-badge&logoColor=white)]({rpm}) [![Fedora / openSUSE](https://img.shields.io/badge/Fedora%20%2F%20openSUSE-适用-3B82F6?style=for-the-badge&logo=fedora&logoColor=white)]({rpm})''')
-
-          meta = ",".join(s.strip() for s in os.environ.get("META", "").replace("，", ",").split(","))
-          if meta:
-              parts.append(f"<!--PB:{meta}-->")
-
-          body = "\n\n".join(part.strip() for part in parts if part.strip()) + "\n"
-          Path("release_body.md").write_text(body, encoding="utf-8")
-          '@ | python -
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        run: python lib/scripts/release_body.py
 
       - name: 创建并发布 Release
         id: publish
-        shell: pwsh
         env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ inputs.tag }}
           PUBLISH_EPOCH: ${{ needs.validate.outputs.publish_epoch }}
-          ENV_ADMIN_TOKEN: ${{ secrets.SCHEDULE_RELEASE_TOKEN }}
+          ADMIN_TOKEN: ${{ secrets.SCHEDULE_RELEASE_TOKEN }}
         run: |
-          $ErrorActionPreference = 'Stop'
-          $assets = @(Get-ChildItem -Path 'release-assets' -File -Recurse | ForEach-Object { $_.FullName })
-          if ($assets.Count -lt 5) {
-            Write-Host "Expected at least Android + Windows release assets, found $($assets.Count)"
-            $assets | ForEach-Object { Write-Host $_ }
-            exit 1
-          }
+          $PSNativeCommandUseErrorActionPreference = $true
+          $assets = Get-Content release_assets.txt
+          gh release create $env:TAG --target $env:GITHUB_SHA --title $env:TAG --notes-file release_body.md --draft @assets
 
-          & gh release create $env:TAG `
-            --repo 'ucxn/Bili.Libre.Speed' `
-            --target $env:GITHUB_SHA `
-            --title $env:TAG `
-            --notes-file 'release_body.md' `
-            --draft `
-            @assets
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-          $targetEpoch = [long]$env:PUBLISH_EPOCH
-          $remaining = $targetEpoch - [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
-          if ($targetEpoch -gt 0 -and $remaining -gt 240) {
-            $waitMinutes = [int][Math]::Floor(($remaining - 180) / 60)
-            $headers = @{
-              Authorization          = "Bearer $($env:ENV_ADMIN_TOKEN)"
-              Accept                 = 'application/vnd.github+json'
-              'X-GitHub-Api-Version' = '2022-11-28'
-              'User-Agent'           = 'PiliBro-CI'
-            }
-            Invoke-RestMethod `
-              -Uri "https://api.github.com/repos/$($env:GITHUB_REPOSITORY)/environments/scheduled-release" `
-              -Method Put `
-              -Headers $headers `
-              -ContentType 'application/json' `
-              -Body (@{ wait_timer = $waitMinutes } | ConvertTo-Json -Compress) | Out-Null
+          $wait = $env:PUBLISH_EPOCH - [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+          if ($wait -gt 240) {
+            # 交给环境等待计时器，提前约 3 分钟唤醒
+            $env:GH_TOKEN = $env:ADMIN_TOKEN
+            gh api -X PUT "repos/$env:GH_REPO/environments/scheduled-release" -F "wait_timer=$([math]::Floor(($wait - 180) / 60))"
             'pending=true' >> $env:GITHUB_OUTPUT
-            Write-Host "草稿已创建，等待计时器设为 $waitMinutes 分钟（提前约 3 分钟唤醒精准公开）。"
           } else {
-            if ($targetEpoch -gt 0 -and $remaining -gt 0) {
-              Write-Host "距定时发布仅剩 $remaining 秒，等待后直接公开。"
-              Start-Sleep -Seconds $remaining
-            }
-            & gh release edit $env:TAG `
-              --repo 'ucxn/Bili.Libre.Speed' `
-              --draft=false
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            Start-Sleep ([math]::Max(0, $wait))
+            gh release edit $env:TAG --draft=false
           }
+
+      # 立即公开走这里；定时公开时本步跳过，由 publish_scheduled 引用同一步
+      - &tidy
+        name: 精简上一个 Release 正文
+        if: steps.publish.outputs.pending != 'true'
+        shell: python
+        run: |
+          import json, os, re, subprocess
+
+          def gh(*args, stdin=None):
+              return subprocess.run(["gh", "release", *args], input=stdin, stdout=subprocess.PIPE, check=True, encoding="utf-8").stdout
+
+          tags = json.loads(gh("list", "--exclude-drafts", "--limit", "5", "--json", "tagName"))
+          prev = next(t["tagName"] for t in tags if t["tagName"] != os.environ["TAG"])
+          body = json.loads(gh("view", prev, "--json", "body"))["body"].replace("\r\n", "\n")
+          head, _, tail = body.partition('<div align="center">')
+          # 折叠的旧版引用只留【tag】行
+          head = re.sub(r"(<!--PB_EXTRA_7K9X\n).*?(PB_EXTRA_7K9X-->)",
+                        lambda m: m[1] + "\n".join(re.findall(r"(?m)^【[\w.+-]+】$", m[0], re.A)) + "\n" + m[2],
+                        head, flags=re.S)
+          meta = "".join(re.findall(r"<!--PB:.*?-->", tail))
+          gh("edit", prev, "--notes-file", "-", stdin=f"{head.rstrip()}\n\n{meta}\n")
 
   publish_scheduled:
     name: 定时公开 Release
     needs: [validate, release]
-    if: needs.release.outputs.pending_publish == 'true'
+    # 上游有任务被跳过时，不写状态函数会连本任务一起跳过
+    if: ${{ !cancelled() && needs.release.outputs.pending_publish == 'true' }}
     runs-on: ubuntu-latest
     environment: scheduled-release
     permissions:
       contents: write
+    env: *gh
     steps:
-      - name: 等待至目标时刻并公开
+      - name: 等到点，公开
         shell: bash
         env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ inputs.tag }}
-          TARGET_EPOCH: ${{ needs.validate.outputs.publish_epoch }}
+          TARGET: ${{ needs.validate.outputs.publish_epoch }}
         run: |
-          set -euo pipefail
-          rem=$(( TARGET_EPOCH - $(date +%s) ))
-          if (( rem > 0 )); then
-            echo "距目标时刻还有 ${rem} 秒，等待中..."
-            sleep "$rem"
-          fi
-          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false
+          wait=$(( TARGET - $(date +%s) ))
+          sleep $(( wait > 0 ? wait : 0 ))
+          gh release edit "$TAG" --draft=false
+
+      - *tidy

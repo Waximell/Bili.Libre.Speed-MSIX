@@ -64,6 +64,7 @@ abstract final class VideoUtils {
         if (hasOsMcdn(url)) {
           // upos-sz-mirrorcoso1.bilivideo.com os=mcdn
           mcdnUpgcxcode = url;
+          continue;
         } else {
           if (defaultCDNService == CDNService.backupUrl) {
             return url;
@@ -79,8 +80,10 @@ abstract final class VideoUtils {
       }
 
       // upos-\w*-302.* & bcache & mcdn host but upgcxcode path
-      if (url.contains('/upgcxcode/')) {
-        mcdnUpgcxcode = url;
+      final schemeEnd = url.indexOf('://');
+      final slash = schemeEnd < 0 ? -1 : url.indexOf('/', schemeEnd + 3);
+      if (slash > 0 && url.startsWith('/upgcxcode/', slash)) {
+        mcdnUpgcxcode ??= url;
         continue;
       }
 
@@ -100,11 +103,12 @@ abstract final class VideoUtils {
     }
 
     if (mcdnUpgcxcode case final url?) {
-      return _replaceHost(
-        url,
-        defaultCDNService.host ?? CDNService.ali.host!,
-        true,
-      );
+      return isAudio && disableAudioCDN
+          ? url
+          : _replaceHost(
+              url,
+              defaultCDNService.host ?? CDNService.ali.host!,
+            );
     }
     return mcdnTf == null
         ? last
@@ -135,24 +139,13 @@ abstract final class VideoUtils {
   static bool isMirrorCandidate(String url) =>
       _mirrorRegex.hasMatch(url) && !hasOsMcdn(url);
 
-  static String _replaceHost(String url, String host, [bool https = false]) {
+  static String _replaceHost(String url, String host) {
     final start = url.indexOf('://') + 3;
     final slash = url.indexOf('/', start);
     final end = slash < 0 ? url.length : slash;
     final at = url.indexOf('@', start);
     final hostStart = at > -1 && at < end ? at + 1 : start;
-    if (https) {
-      return 'https://${url.substring(start, hostStart)}$host${url.substring(end)}';
-    }
-    final int hostEnd;
-    if (hostStart < end && url.codeUnitAt(hostStart) == 91) {
-      final close = url.indexOf(']', hostStart + 1);
-      hostEnd = close > hostStart && close < end ? close + 1 : end;
-    } else {
-      final colon = url.indexOf(':', hostStart);
-      hostEnd = colon > hostStart && colon < end ? colon : end;
-    }
-    return '${url.substring(0, hostStart)}$host${url.substring(hostEnd)}';
+    return 'https://${url.substring(start, hostStart)}$host${url.substring(end)}';
   }
 
   static String getLiveCdnUrl(CodecItem e, {int index = 0}) {

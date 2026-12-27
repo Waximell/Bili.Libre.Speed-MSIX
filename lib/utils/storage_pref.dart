@@ -1984,7 +1984,7 @@ abstract final class Pref {
       MineButtonType.kDefault;
 
   static bool get hideSettingGateway =>
-      _setting.get(SettingBoxKey.hideSettingGateway, defaultValue: false);
+      _setting.get(SettingBoxKey.hideSettingGateway, defaultValue: true);
 
   static bool get blockAtOnlyReply =>
       _setting.get(SettingBoxKey.blockAtOnlyReply, defaultValue: false);
@@ -2055,7 +2055,7 @@ abstract final class Pref {
 
   static bool get nodeGuardProbeUseRedirect => _setting.get(
     SettingBoxKey.nodeGuardProbeUseRedirect,
-    defaultValue: false,
+    defaultValue: true,
   );
 
   static bool get nodeGuardProbeTimeoutBlock => _setting.get(
@@ -2065,7 +2065,7 @@ abstract final class Pref {
 
   static bool get nodeGuardDirectHostCache => _setting.get(
     SettingBoxKey.nodeGuardDirectHostCache,
-    defaultValue: true,
+    defaultValue: false,
   );
 
   static bool get nodeGuardCacheAudit => _setting.get(

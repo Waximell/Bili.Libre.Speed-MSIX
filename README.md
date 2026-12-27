@@ -16,7 +16,7 @@
 <a href="https://www.bilibili.com/video/BV1PtR7B8ECC" target="_blank"><img src="https://img.shields.io/badge/Bilibili-%E8%A7%82%E7%9C%8B%E6%BC%94%E7%A4%BA%E8%A7%86%E9%A2%91-FF8EB3?style=for-the-badge&logo=bilibili&logoColor=white" alt="Bilibili Video"></a>
 
 <div align="center">
-  <img width="200" height="200" src="assets/images/logo/logo.png" alt="PiliPlus">
+  <img width="200" height="200" src="assets/images/logo/logo.jpg" alt="PiliPlus">
   <h1>PiliBro FreeRate</h1>
   <p>基于 Flutter 开发的第三方客户端 · 哥哥科技的自由速率B站专版</p>
   <p><img alt="GitHub repo size" src="https://img.shields.io/github/repo-size/ucxn/Bili.Libre.Speed"> <img alt="GitHub Repo stars" src="https://img.shields.io/github/stars/ucxn/Bili.Libre.Speed"> <img alt="GitHub all releases" src="https://img.shields.io/github/downloads/ucxn/Bili.Libre.Speed/total"></p>
@@ -138,7 +138,7 @@ iOS、Android JIT Debug版
 **内容与播放：**
 推荐/最热视频/热门直播/番剧、分 P/合集/互动视频，弹幕/高级弹幕/字幕、高能进度条、SponsorBlock、DLNA、PIP、离线缓存与播放、音频播放、片头片尾跳过、画质/音质/解码预设、硬件加速、超分辨率、记忆播放、视频比例、滑动缩略图预览、视频动图、Live Photo、AI 原声翻译、课堂视频等；进度条悬浮预览…
 
-**账号与互动：** Cookie/短信登录、多账号、无痕/游客模式，用户主页/粉丝/关注/拉黑，动态/评论/私信/SuperChat/投票/分享，点赞/投币/收藏、关注分组、收藏夹/稍后再看管理，图文/富文本/表情/@用户、楼中楼、举报/置顶/撤回/删除等；
+**账号与互动：** Cookie/短信登录、多账号、无痕/游客模式，用户主页/粉丝/关注，动态/评论/私信/SuperChat/投票/分享，点赞/投币/收藏、关注分组、收藏夹/稍后再看管理，图文/富文本/表情/@用户、楼中楼、举报/置顶/撤回/删除等；
 
 **搜索与设置：** 热搜/搜索历史/默认搜索词，投稿/番剧/直播间/用户搜索及排序筛选，WebDAV 设置备份/恢复，主题、图片质量、震动、高帧率、自动全屏/横屏、字幕/弹幕大小、亮度/音量等。
 
