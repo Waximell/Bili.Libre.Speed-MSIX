@@ -1,5 +1,8 @@
+import 'dart:async';
 import 'dart:collection';
 
+import 'package:PiliBro/common/widgets/custom_toast.dart'
+    show CdnToastStyle, showCdnSwitchToast;
 import 'package:PiliBro/http/loading_state.dart';
 import 'package:PiliBro/http/video.dart';
 import 'package:PiliBro/models/common/rcmd_source.dart';
@@ -10,6 +13,7 @@ import 'package:PiliBro/pages/rcmd/interest_choose.dart';
 import 'package:PiliBro/utils/storage.dart';
 import 'package:PiliBro/utils/storage_key.dart';
 import 'package:PiliBro/utils/storage_pref.dart';
+import 'package:PiliBro/utils/utils.dart';
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
 import 'package:get/get.dart';
 
@@ -93,16 +97,22 @@ class RcmdController extends CommonListController {
     return res;
   }
 
+  bool _asking = false;
+
   void _askInterest(RcmdAppCursor cursor, Map<String, dynamic> choose) {
+    if (_asking) return;
     if (Get.context case final context?) {
-      showInterestChoose(context, choose).then((interest) {
-        if (interest == null) return;
-        GStorage.setting.put(SettingBoxKey.rcmdInterestDone, true);
-        // 跳过时返回空表
-        if (interest.isEmpty) return;
-        cursor.interest = interest;
-        onRefresh();
-      });
+      _asking = true;
+      showInterestChoose(context, choose)
+          .then((interest) {
+            if (interest == null) return;
+            GStorage.setting.put(SettingBoxKey.rcmdInterestDone, true);
+            // 跳过时返回空表
+            if (interest.isEmpty) return;
+            cursor.interest = interest;
+            onRefresh();
+          })
+          .whenComplete(() => _asking = false);
     }
   }
 
@@ -150,6 +160,20 @@ class RcmdController extends CommonListController {
 
   @override
   Future<LoadingState> customGetData() async {
+    try {
+      return await _loadRcmd();
+    } catch (e, s) {
+      showCdnSwitchToast(
+        '推荐出错：$e',
+        style: CdnToastStyle.error,
+        displayTime: const Duration(seconds: 5),
+      );
+      Utils.reportError(e, s);
+      return Error('推荐加载失败：$e');
+    }
+  }
+
+  Future<LoadingState> _loadRcmd() async {
     if (_feeds.length == 1) {
       return switch (await _fetch(_feeds.first, page)) {
         Success(:final response) => Success(
@@ -173,7 +197,16 @@ class RcmdController extends CommonListController {
         if (feed.buffer.length < _batch) feed,
     ];
     final results = await Future.wait([
-      for (final feed in hungry) _fetch(feed, feed.fetched),
+      for (final feed in hungry)
+        _fetch(feed, feed.fetched).onError<Object>((e, s) {
+          showCdnSwitchToast(
+            '推荐出错：$e',
+            style: CdnToastStyle.error,
+            displayTime: const Duration(seconds: 5),
+          );
+          Utils.reportError(e, s);
+          return Error('$e');
+        }),
     ]);
     LoadingState? error;
     for (var i = 0; i < hungry.length; i++) {
@@ -206,7 +239,9 @@ class RcmdController extends CommonListController {
 
   @override
   bool handleError(String? errMsg) {
-    return enableSaveLastData;
+    if (!enableSaveLastData || loadingState.value is! Success) return false;
+    page = 1; // 旧内容还在，下次上滑接着往后翻
+    return true;
   }
 
   @override

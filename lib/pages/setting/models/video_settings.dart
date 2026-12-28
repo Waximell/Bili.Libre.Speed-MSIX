@@ -356,12 +356,12 @@ List<SettingsModel> get videoSettings => [
       ),
       onTap: (_, setState) async {
         if (Pref.hardwareDecoding.contains(HwDecType.mediacodecEmbed.hwdec)) {
-          await GStorage.setting.delete(SettingBoxKey.hardwareDecoding);
-        } else {
           await GStorage.setting.put(
             SettingBoxKey.hardwareDecoding,
-            HwDecType.embedWithFallback,
+            HwDecType.androidDefault,
           );
+        } else {
+          await GStorage.setting.delete(SettingBoxKey.hardwareDecoding);
         }
         setState();
       },
