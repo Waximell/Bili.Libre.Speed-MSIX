@@ -718,7 +718,11 @@ abstract final class Pref {
       (_setting.get(SettingBoxKey.muteAboveSpeed) as num?)?.toDouble() ??
       muteAboveSpeedDefault;
 
+  static bool get lightTempo =>
+      _setting.get(SettingBoxKey.lightTempo, defaultValue: false);
+
   static String? get tempoFilter {
+    if (lightTempo) return 'scaletempo';
     final speed = muteAboveSpeed;
     return speed == muteAboveSpeedDefault
         ? null
@@ -1441,6 +1445,18 @@ abstract final class Pref {
 
   static bool get enableHA =>
       _setting.get(SettingBoxKey.enableHA, defaultValue: true);
+
+  static bool get androidDirectSurface =>
+      _setting.get(SettingBoxKey.androidDirectSurface, defaultValue: false);
+
+  static bool get androidMatchFrameRate =>
+      _setting.get(SettingBoxKey.androidMatchFrameRate, defaultValue: false);
+
+  static bool get winDirectYuv =>
+      _setting.get(SettingBoxKey.winDirectYuv, defaultValue: false);
+
+  static bool get winDirectSubs =>
+      _setting.get(SettingBoxKey.winDirectSubs, defaultValue: false);
 
   static bool get winDirectOutput =>
       _setting.get(SettingBoxKey.winDirectOutput, defaultValue: true);

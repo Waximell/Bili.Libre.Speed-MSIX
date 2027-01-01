@@ -2007,9 +2007,30 @@ class PlPlayerController
       opt['keepaspect'] = 'yes';
     }
 
+    // 安卓直通到底：解码器直写原生 SurfaceView，不经 Flutter 贴图
+    final tryAndroidDirect =
+        Pref.androidDirectSurface &&
+        Platform.isAndroid &&
+        (mediacodecEmbed || dolbyPassthrough);
+    if (tryAndroidDirect) {
+      opt['vid'] = 'auto';
+      opt['hwdec'] = 'mediacodec';
+      // 直出没有按屏幕刷新重绘的必要，跟着音频走
+      opt['video-sync'] = 'audio';
+    } else if (tryWinDirect && Pref.winDirectSubs) {
+      opt['gpu-vp-subs'] = 'yes';
+    }
+
+    final winYuv = Pref.winDirectYuv && tryWinDirect;
+    if (winYuv) opt['video-sync'] = 'audio';
+
     final player = await Player.create(
       configuration: PlayerConfiguration(
-        vo: tryWinDirect ? 'libmpv' : null,
+        vo: tryAndroidDirect
+            ? 'null'
+            : tryWinDirect
+            ? 'libmpv'
+            : null,
         logLevel: kDebugMode ? .warn : .error,
         options: opt,
       ),
@@ -2027,8 +2048,25 @@ class PlPlayerController
 
     double winDisplayFps = 0.0;
     winDirectError = null;
+    if (tryAndroidDirect) {
+      WinVideoHost.fit = (box) => WinVideoHost.fitVideo(
+        box,
+        player.state.width,
+        player.state.height,
+        videoFit.value,
+      );
+      final matchFrameRate = Pref.androidMatchFrameRate;
+      player.stream.size.listen((_) {
+        WinVideoHost.repaint();
+        if (matchFrameRate) WinVideoHost.matchFrameRate(player);
+      });
+      await WinVideoHost.attachSurface(player);
+    }
     if (tryWinDirect) {
-      final (hz, err) = await WinVideoHost.attach(player.handle);
+      final (hz, err) = await WinVideoHost.attach(
+        player.handle,
+        yuv: winYuv,
+      );
       winDisplayFps = hz;
       winDirectError = err;
       if (err != null) {
@@ -2038,7 +2076,7 @@ class PlPlayerController
         );
       }
     }
-    _winNativeVideo = winDisplayFps != 0.0;
+    _winNativeVideo = tryAndroidDirect || winDisplayFps != 0.0;
 
     if (_winNativeVideo) {
       if (winDisplayFps > 0) {
@@ -2703,7 +2741,15 @@ class PlPlayerController
     );
 
     _playbackSpeed.value = speed;
-    if (!unchanged) await player?.setRate(speed);
+    if (!unchanged) {
+      await player?.setRate(speed);
+      if (Platform.isAndroid &&
+          _winNativeVideo &&
+          Pref.androidMatchFrameRate &&
+          player != null) {
+        WinVideoHost.matchFrameRate(player);
+      }
+    }
     // 长按的临时倍速不动它：改 vd-lavc-o 会重建解码器，画面顿一下
     if (_operatingRateFromSpeed > 0 && !temporary && player != null) {
       _applyOperatingRate(player, speed);
@@ -2848,6 +2894,7 @@ class PlPlayerController
   void _syncWinNativeVideoFit(VideoFitType fit, [Player? target]) {
     final pp = target ?? _videoPlayerController;
     if (!_winNativeVideo || pp == null) return;
+    WinVideoHost.repaint();
     switch (fit) {
       case VideoFitType.fill:
         pp
