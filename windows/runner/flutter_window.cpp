@@ -97,19 +97,11 @@ bool FlutterWindow::OnCreate() {
           return;
         }
         if (call.method_name() == "setRect") {
-          if (const auto* list =
-                  std::get_if<flutter::EncodableList>(call.arguments());
-              list && list->size() == 4) {
-            auto to_int = [](const flutter::EncodableValue& v) -> int {
-              if (const auto* i32 = std::get_if<int32_t>(&v)) return *i32;
-              if (const auto* i64 = std::get_if<int64_t>(&v)) {
-                return static_cast<int>(*i64);
-              }
-              return 0;
-            };
-            mpv_video_host_.SetRect(to_int((*list)[0]), to_int((*list)[1]),
-                                    to_int((*list)[2]), to_int((*list)[3]));
-          }
+          const auto& list = std::get<flutter::EncodableList>(*call.arguments());
+          auto to_int = [&](int n) { return static_cast<int>(list[n].LongValue()); };
+          auto to_float = [&](int n) { return static_cast<float>(std::get<double>(list[n])); };
+          mpv_video_host_.SetRect(to_int(0), to_int(1), to_int(2), to_int(3),
+                                  to_int(4), to_float(5), to_float(6), to_float(7));
           result->Success();
           return;
         }

@@ -1456,7 +1456,7 @@ abstract final class Pref {
       _setting.get(SettingBoxKey.winDirectYuv, defaultValue: false);
 
   static bool get winDirectSubs =>
-      _setting.get(SettingBoxKey.winDirectSubs, defaultValue: false);
+      _setting.get(SettingBoxKey.winDirectSubs, defaultValue: true);
 
   static bool get winDirectOutput =>
       _setting.get(SettingBoxKey.winDirectOutput, defaultValue: true);
@@ -1527,6 +1527,9 @@ abstract final class Pref {
     SettingBoxKey.danmakuFontWeight,
     defaultValue: PlatformUtils.isMobile ? 5 : 6,
   );
+
+  static int get danmakuMaxFps =>
+      _setting.get(SettingBoxKey.danmakuMaxFps, defaultValue: 0);
 
   static bool get enableLongShowControl =>
       _setting.get(SettingBoxKey.enableLongShowControl, defaultValue: false);

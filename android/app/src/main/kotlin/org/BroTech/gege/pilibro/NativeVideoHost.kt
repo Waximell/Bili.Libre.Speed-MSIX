@@ -32,8 +32,26 @@ class NativeVideoHost(private val activity: Activity, messenger: BinaryMessenger
         channel.setMethodCallHandler { call, result ->
             when (call.method) {
                 "setRect" -> {
-                    val (x, y, w, h) = call.arguments as List<Int>
-                    place(x, y, w, h)
+                    val a = call.arguments as List<*>
+                    val w = (a[2] as Number).toInt()
+                    val h = (a[3] as Number).toInt()
+                    val x = (a[0] as Number).toInt()
+                    val y = (a[1] as Number).toInt()
+                    // 缩放手势每帧都进来，矩形没变就只改变换，不重新布局
+                    val lp = view?.layoutParams as FrameLayout.LayoutParams?
+                    if (lp != null && (lp.leftMargin != x || lp.topMargin != y || lp.width != w || lp.height != h)) {
+                        place(x, y, w, h)
+                    }
+                    val flip = (a[4] as Number).toInt()
+                    val s = (a[5] as Number).toFloat()
+                    val tx = (a[6] as Number).toFloat()
+                    val ty = (a[7] as Number).toFloat()
+                    view?.apply {
+                        scaleX = if (flip and 1 != 0) -s else s
+                        scaleY = if (flip and 2 != 0) -s else s
+                        translationX = tx + if (flip and 1 != 0) w * s else 0f
+                        translationY = ty + if (flip and 2 != 0) h * s else 0f
+                    }
                 }
                 // 挪出屏幕而不是设为不可见，Surface 不销毁，解码器不用重开
                 "hide" -> view?.let { place(-it.width - 10000, 0, it.width, it.height) }
@@ -53,6 +71,8 @@ class NativeVideoHost(private val activity: Activity, messenger: BinaryMessenger
         detach()
         view = SurfaceView(activity).also {
             it.holder.addCallback(this)
+            it.pivotX = 0f
+            it.pivotY = 0f
             activity.addContentView(it, FrameLayout.LayoutParams(1, 1))
         }
     }

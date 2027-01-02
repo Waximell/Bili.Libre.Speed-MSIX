@@ -224,26 +224,45 @@ bool MpvVideoHost::EnsureInitialized() {
   dcomp_target_->SetRoot(video_visual_.Get());
 
   DXGI_SWAP_CHAIN_DESC1 sc_desc{};
-  sc_desc.Width = 2;
-  sc_desc.Height = 2;
+  sc_desc.Width = 64;  // some drivers reject tiny YUV swapchains
+  sc_desc.Height = 64;
   sc_desc.Format = yuv_ ? DXGI_FORMAT_NV12 : DXGI_FORMAT_B8G8R8A8_UNORM;
   sc_desc.Flags = yuv_ ? DXGI_SWAP_CHAIN_FLAG_YUV_VIDEO : 0;
   sc_desc.SampleDesc.Count = 1;
   sc_desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
   sc_desc.BufferCount = 3;
   sc_desc.Scaling = DXGI_SCALING_STRETCH;
-  sc_desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
+  sc_desc.SwapEffect = yuv_ ? DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL
+                            : DXGI_SWAP_EFFECT_FLIP_DISCARD;
   sc_desc.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
 
-  hr = dxgi_factory_->CreateSwapChainForComposition(
-      d3d11_device_.Get(), &sc_desc, nullptr, &swap_chain_);
-  if (FAILED(hr)) {
-    sc_desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
+  if (yuv_) {
+    // YUV swapchains only come from the media factory, on a composition surface.
+    Microsoft::WRL::ComPtr<IDXGIFactoryMedia> media;
+    hr = dxgi_factory_.As(&media);
+    if (SUCCEEDED(hr)) {
+      hr = DCompositionCreateSurfaceHandle(COMPOSITIONOBJECT_ALL_ACCESS,
+                                           nullptr, &surface_handle_);
+    }
+    if (SUCCEEDED(hr)) {
+      hr = media->CreateSwapChainForCompositionSurfaceHandle(
+          d3d11_device_.Get(), surface_handle_, &sc_desc, nullptr, &swap_chain_);
+    }
+    if (SUCCEEDED(hr)) {
+      hr = dcomp_device_->CreateSurfaceFromHandle(surface_handle_, &content_);
+    }
+  } else {
     hr = dxgi_factory_->CreateSwapChainForComposition(
         d3d11_device_.Get(), &sc_desc, nullptr, &swap_chain_);
+    if (FAILED(hr)) {
+      sc_desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
+      hr = dxgi_factory_->CreateSwapChainForComposition(
+          d3d11_device_.Get(), &sc_desc, nullptr, &swap_chain_);
+    }
+    content_ = swap_chain_;
   }
   if (FAILED(hr)) {
-    last_error_ = FormatHr("CreateSwapChainForComposition", hr);
+    last_error_ = FormatHr(yuv_ ? "NV12 swapchain" : "CreateSwapChainForComposition", hr);
     std::cerr << "MpvVideoHost: " << last_error_ << std::endl;
     return false;
   }
@@ -253,8 +272,8 @@ bool MpvVideoHost::EnsureInitialized() {
       swap3->SetColorSpace1(DXGI_COLOR_SPACE_YCBCR_STUDIO_G22_LEFT_P709);
     }
   }
-  swap_width_ = 2;
-  swap_height_ = 2;
+  swap_width_ = 64;
+  swap_height_ = 64;
 
   dcomp_device_->Commit();
 
@@ -283,7 +302,12 @@ void MpvVideoHost::Destroy() {
   video_visual_.Reset();
   dcomp_target_.Reset();
   dcomp_device_.Reset();
+  content_.Reset();
   swap_chain_.Reset();
+  if (surface_handle_) {
+    CloseHandle(surface_handle_);
+    surface_handle_ = nullptr;
+  }
   dxgi_factory_.Reset();
   d3d11_context_.Reset();
   d3d11_device_.Reset();
@@ -379,17 +403,22 @@ void MpvVideoHost::Detach() {
   ApplyVideoWindowBounds();
 }
 
-void MpvVideoHost::SetRect(int x, int y, int width, int height) {
+void MpvVideoHost::SetRect(int x, int y, int width, int height, int flip,
+                           float scale, float tx, float ty) {
   if (width <= 0 || height <= 0) {
     Hide();
     return;
   }
+  bool bounds_changed = false;
   bool size_changed = false;
   bool became_visible = false;
   {
     std::lock_guard<std::mutex> lock(mutex_);
-    if (visible_ && x == x_ && y == y_ && width == width_ &&
-        height == height_) {
+    bounds_changed = !visible_ || x != x_ || y != y_ || width != width_ ||
+                     height != height_;
+    const bool transform_changed =
+        flip != flip_ || scale != scale_ || tx != tx_ || ty != ty_;
+    if (!bounds_changed && !transform_changed) {
       return;
     }
     size_changed = (width != width_ || height != height_);
@@ -398,13 +427,22 @@ void MpvVideoHost::SetRect(int x, int y, int width, int height) {
     y_ = y;
     width_ = width;
     height_ = height;
+    flip_ = flip;
+    scale_ = scale;
+    tx_ = tx;
+    ty_ = ty;
     visible_ = true;
+    if (transform_changed && !size_changed && !became_visible &&
+        video_visual_ && dcomp_device_) {
+      ApplyTransformLocked();
+      dcomp_device_->Commit();
+    }
     if (thread_running_ && (size_changed || became_visible)) {
       resize_requested_ = true;
     }
   }
   if (!thread_running_) return;
-  ApplyVideoWindowBounds();
+  if (bounds_changed) ApplyVideoWindowBounds();
   if (size_changed || became_visible) {
     cv_.notify_all();
   }
@@ -479,6 +517,17 @@ void MpvVideoHost::EnsureSwapChainSizeLocked(int width, int height) {
   }
 }
 
+// 翻转、缩放、平移合成同一张 DComp 矩阵，画面仍是原来那块缓冲，窗口边界自带硬裁切
+void MpvVideoHost::ApplyTransformLocked() {
+  const bool fx = flip_ & 1, fy = flip_ & 2;
+  const D2D_MATRIX_3X2_F matrix = {
+      fx ? -scale_ : scale_, 0.f,
+      0.f, fy ? -scale_ : scale_,
+      tx_ + (fx ? scale_ * static_cast<float>(width_) : 0.f),
+      ty_ + (fy ? scale_ * static_cast<float>(height_) : 0.f)};
+  video_visual_->SetTransform(matrix);
+}
+
 void MpvVideoHost::UpdateVisualLocked() {
   if (!video_visual_ || !dcomp_device_) return;
   if (!visible_ || width_ <= 0 || height_ <= 0) {
@@ -487,7 +536,8 @@ void MpvVideoHost::UpdateVisualLocked() {
     return;
   }
   EnsureSwapChainSizeLocked(width_, height_);
-  video_visual_->SetContent(swap_chain_.Get());
+  video_visual_->SetContent(content_.Get());
+  ApplyTransformLocked();
   dcomp_device_->Commit();
 }
 
